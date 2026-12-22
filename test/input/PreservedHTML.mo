@@ -10,5 +10,10 @@ Modelica.Media.Air.MoistAir.dynamicViscosity</a>. However, for the typical range
 <p>No space is added before a link that follows a parenthesis (<a href=\"modelica://Modelica.Media.Air\">Modelica.Media.Air</a>).</p>
 <p><a name=\"Ref\"/>
 A self-closed anchor does not extend   to the next link: <a href=\"#Ref\">
-Ref</a>.</p></html>"));
+Ref</a>.</p>
+<pre>
+link in   <a href=\"#Ref\">preformatted
+text</a>
+</pre>
+</html>"));
 end PreservedHTML;

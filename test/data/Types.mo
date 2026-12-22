@@ -26,8 +26,7 @@ package Types
     Cv "Cv (US) flow coefficient",
     Av "Av (metric) flow coefficient")
     "Enumeration to define the choice of valve flow coefficient"
-  annotation(Documentation(
-    info="<html>
+  annotation(Documentation(info="<html>
   <p>
     Enumeration to define the choice of valve flow coefficient (to be selected
     via choices menu):
@@ -69,8 +68,7 @@ package Types
     CrossFlowStream1UnmixedStream2Mixed "Cross flow, stream 1 unmixed, stream 2 mixed",
     ConstantTemperaturePhaseChange "Constant temperature phase change in one stream")
     "Enumeration for heat exchanger construction"
-  annotation(Documentation(
-    info="<html>
+  annotation(Documentation(info="<html>
   <p>Enumeration that defines the heat exchanger construction.</p>
   <p>
     The following heat exchanger configurations are available in this
@@ -148,8 +146,7 @@ ConstantTemperaturePhaseChange</code>.
     CrossFlowCMinUnmixedCMaxMixed "Cross flow, CMin unmixed, CMax mixed",
     ConstantTemperaturePhaseChange "Constant temperature phase change in one stream")
     "Enumeration for heat exchanger flow configuration"
-  annotation(Documentation(
-    info="<html>
+  annotation(Documentation(info="<html>
   <p>Enumeration to define the heat exchanger flow regime.</p>
   <p>
     This enumeration defines for the current capacity flow rate the kind of heat
@@ -216,8 +213,7 @@ ConstantTemperaturePhaseChange</code>.
     Stages "Use integer input to select stage",
     Continuous "Use continuous, real input")
     "Input options for movers"
-  annotation(Documentation(
-    info="<html>
+  annotation(Documentation(info="<html>
   <p>
     This type allows defining which type of input should be used for movers.
     This can either be
@@ -241,8 +237,7 @@ ConstantTemperaturePhaseChange</code>.
   </ul>
   </html>"));
 annotation(preferredView="info",
-  Documentation(
-    info="<html>
+  Documentation(info="<html>
 <p>This package contains type definitions.</p>
 </html>"));
 end Types;

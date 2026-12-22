@@ -180,8 +180,7 @@ equation
     Q_flow[i] = G[i] * (T[i - 1] - T[i]);
   end for;
 annotation(defaultComponentName="intTimTab",
-  Documentation(
-    info="<html>
+  Documentation(info="<html>
 <p>Block that outputs <code>Integer</code> time table values.</p>
 <p>The block takes as a parameter a time table of a format:</p>
 <pre> table = [0*3600, 2;

@@ -3,8 +3,7 @@ model PreservedHTML
   Real y;
 equation
   y = time;
-annotation(Documentation(
-  info="<html>
+annotation(Documentation(info="<html>
 <p><font color=\"red\"><code>x</code></font></p>
 <p><code>a$$b</code> <code>x$&y</code> <code>p$'q</code></p>
 </html>"));

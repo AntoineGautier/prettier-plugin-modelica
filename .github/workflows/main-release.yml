@@ -159,27 +159,23 @@ jobs:
         run: npm publish --provenance
 
       - name: Extract release notes from changelog
-        id: notes
         run: |
           VERSION="${{ needs.validate-staging.outputs.version }}"
-          CONTENT=$(awk -v ver="$VERSION" '
+          awk -v ver="$VERSION" '
             $0 ~ ("^## \\[?" ver) { found=1; next }
             found && /^## / { exit }
             found { print }
-          ' CHANGELOG.md)
-          {
-            echo "content<<NOTES_EOF"
-            echo "$CONTENT"
-            echo "NOTES_EOF"
-          } >> "$GITHUB_OUTPUT"
+          ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
 
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Pass the notes as a file: interpolated into the script, the backticks
+        # of the changelog would be run by the shell as command substitutions.
         run: |
           gh release create "${{ needs.validate-staging.outputs.tag }}" \
             --title "${{ needs.validate-staging.outputs.tag }}" \
-            --notes "${{ steps.notes.outputs.content }}"
+            --notes-file "$RUNNER_TEMP/release-notes.md"
 
   notify-completion:
     needs: [validate-staging, tag-and-publish]

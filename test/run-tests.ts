@@ -1,6 +1,7 @@
 /**
  * Checks that every .mo file in test/input, which is not formatted, formats to
- * the file of the same name in test/data.
+ * the file of the same name in test/data, and that the correctness check accepts
+ * the result. Checks that it rejects outputs that differ from their source.
  *
  * Then formats every .mo file in test/data in-place, in a single Node process
  * (avoids paying Node/tsx startup cost once per file). run-tests.sh checks that
@@ -19,6 +20,7 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 import { format } from "prettier";
 import { Parser, Tree } from "web-tree-sitter";
+import { findDifference } from "../src/correctness.js";
 import { formatFile } from "../src/format-file.js";
 import plugin from "../src/index.js";
 
@@ -63,6 +65,13 @@ for (const filename of listModelicaFiles(inputDir)) {
     // Git may check out the files with CRLF on Windows
     .replace(/\r\n/g, "\n");
 
+  const difference = await findDifference(source, formatted);
+  if (difference) {
+    hadFailure = true;
+    console.error(`✗ ${filename}: rejected by the correctness check`);
+    console.error(difference);
+  }
+
   if (formatted === expected) {
     console.log(`✓ ${filename}`);
     continue;
@@ -76,6 +85,46 @@ for (const filename of listModelicaFiles(inputDir)) {
   console.error(`  First difference at line ${i + 1} of the output`);
   console.error(`  Expected: ${expectedLines[i] ?? "(end of file)"}`);
   console.error(`  Actual:   ${actualLines[i] ?? "(end of file)"}`);
+}
+
+console.log("");
+console.log("Checking that outputs that differ from their source are rejected...");
+
+const inModel = (code: string) => `model M\n${code}\nend M;\n`;
+const wrongOutputs = [
+  {
+    name: "code that does not parse",
+    source: "Boolean y = a // b\n== c;",
+    output: "Boolean y = a // b == c;",
+    expected: "The formatted code does not parse",
+  },
+  {
+    name: "code moved into a comment",
+    source: 'Real x // a\n"b"\n;',
+    output: 'Real x // a "b"\n;',
+    expected: "The code differs",
+  },
+  {
+    name: "changed string that is not HTML documentation",
+    source: 'String s = "<html>a  b</html>";',
+    output: 'String s = "<html>a b</html>";',
+    expected: "The code differs",
+  },
+  {
+    name: "dropped comment",
+    source: "Real x; /* a */",
+    output: "Real x;",
+    expected: "The comments differ",
+  },
+];
+for (const { name, source, output, expected } of wrongOutputs) {
+  const difference = await findDifference(inModel(source), inModel(output));
+  if (difference?.startsWith(expected)) {
+    console.log(`✓ ${name}`);
+  } else {
+    hadFailure = true;
+    console.error(`✗ ${name}: ${difference ?? "accepted"}`);
+  }
 }
 
 console.log("");

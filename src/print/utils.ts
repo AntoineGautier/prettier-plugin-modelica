@@ -407,7 +407,9 @@ function elementModificationName(
  * parentheses, but not an operand of a concatenation), inside
  * `Documentation(...)`, which must be an argument of an annotation clause.
  */
-export function isDocumentationHTML(path: AstPath<ASTNode>): boolean {
+export function isDocumentationHTML(
+  path: Pick<AstPath<ASTNode>, "node" | "ancestors">,
+): boolean {
   const node = path.node;
   const text = node.type === "STRING" ? (node.text ?? "") : "";
   if (!text.startsWith('"<html>') && !text.startsWith('"<HTML>')) return false;

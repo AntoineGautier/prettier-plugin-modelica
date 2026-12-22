@@ -118,11 +118,22 @@ export interface SyntaxErrorInfo {
   startIndex: number;
 }
 
+/** Offsets of a token into the source text */
+export interface TokenRange {
+  startIndex: number;
+  endIndex: number;
+}
+
 /**
  * Parse result
  */
 export interface ParseResult {
   rootNode: ASTNode;
+  /**
+   * Every code token in source order, including the ones that are not in the
+   * AST. Comments are not tokens (MLS 3.7 section 2.2 Comments).
+   */
+  tokens: TokenRange[];
   hasErrors: boolean;
   errorCount: number;
   missingCount: number;
@@ -147,6 +158,8 @@ export function isCommentNode(node: { type: string }): boolean {
 /** What convertNode collects while it walks the tree, in source order */
 interface Collected {
   comments: ASTNode[];
+  /** See ParseResult */
+  tokens: TokenRange[];
   /** ERROR and MISSING nodes, including tokens that are not in the AST */
   errorNodes: TSNode[];
   /**
@@ -213,6 +226,10 @@ function convertNode(
         continue;
       }
       previousSiblingType = child.type;
+      if (child.childCount === 0 && child.endIndex > child.startIndex) {
+        const { startIndex, endIndex } = child;
+        collected.tokens.push({ startIndex, endIndex });
+      }
       for (const comment of pendingComments) {
         comment.syntaxNextSiblingType = child.type;
       }
@@ -310,11 +327,13 @@ function describeErrorNode(node: TSNode): SyntaxErrorInfo {
 function convertTree(tree: Tree): ParseResult {
   const collected: Collected = {
     comments: [],
+    tokens: [],
     errorNodes: [],
     assignmentsInModifications: [],
   };
   const rootNode = convertNode(tree.rootNode, collected);
-  const { comments, errorNodes, assignmentsInModifications } = collected;
+  const { comments, tokens, errorNodes, assignmentsInModifications } =
+    collected;
   rootNode.comments = comments;
 
   // The first error in source order, from either list
@@ -335,6 +354,7 @@ function convertTree(tree: Tree): ParseResult {
 
   return {
     rootNode,
+    tokens,
     hasErrors: errors.length > 0,
     errorCount:
       errorNodes.filter((node) => node.isError).length +

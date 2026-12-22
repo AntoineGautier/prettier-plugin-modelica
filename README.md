@@ -93,6 +93,10 @@ SyntaxError: Syntax error near "=" (3:7)
 npx modelica-format path/to/file.mo --check
 ```
 
+The formatted output must parse, and have the same code tokens and the same comments as the
+original. A comment may move past a token, and the layout of block comments may change.
+The contents of HTML documentation are not checked: Prettier's HTML formatter rewrites them.
+
 > [!TIP]
 > The `--check` option can be combined with `--write` or `--output` options.
 > If the correctness check fails, the formatting will not produce any output.

@@ -122,8 +122,9 @@ export function printClassBody(
         break;
       case "public_element_list":
       case "protected_element_list":
-        // These start with a line break of their own
-        sections.push(indent(print(childPath)));
+        // The line break is not part of the section: a comment attached to it
+        // is printed in front of it
+        sections.push(indent([hardline, print(childPath)]));
         break;
       case "equation_section":
       case "algorithm_section":

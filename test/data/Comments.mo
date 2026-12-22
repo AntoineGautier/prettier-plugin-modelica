@@ -170,6 +170,13 @@ package Comments
   annotation(Icon()); // after annotation
   end Sections;
 
+  model StartsWithSection
+    "Description"
+    // before the first section
+    protected
+    Real x;
+  end StartsWithSection;
+
   model Empty
     // only a comment
   end Empty;

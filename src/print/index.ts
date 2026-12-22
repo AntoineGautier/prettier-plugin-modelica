@@ -3,7 +3,7 @@
  * Delegates to specialized handler modules based on node type
  */
 
-import type { AstPath, Doc, ParserOptions, Printer } from "prettier";
+import type { AstPath, Doc, ParserOptions } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
   appendDanglingComments,
@@ -11,34 +11,30 @@ import {
   printWithComments,
 } from "./comments.js";
 import { breakOverflowingGroups } from "./multiline-string.js";
-import { printChildrenWithSpaces, type PrintFn } from "./utils.js";
-
-// Import terminal handlers
 import {
-  printIdent,
-  printUnsignedInteger,
-  printUnsignedReal,
-  printString,
-} from "./terminal.js";
+  printChildren,
+  printChildrenWithSpaces,
+  type PrintArgs,
+  type PrintFn,
+  type PrintHandler,
+} from "./utils.js";
 
-// Import class handlers
+import { printString, printToken } from "./terminal.js";
+
 import {
   printStoredDefinitions,
   printStoredDefinition,
   printWithinClause,
   printClassDefinition,
   printClassPrefixes,
-  printLongClassSpecifier,
+  printClassBody,
   printShortClassSpecifier,
   printDerivativeClassSpecifier,
-  printExtendsClassSpecifier,
   printEnumerationClassSpecifier,
   printEnumList,
   printEnumerationLiteral,
-  printBasePrefix,
 } from "./class.js";
 
-// Import element handlers
 import {
   printElementList,
   printPublicElementList,
@@ -50,86 +46,58 @@ import {
   printConstrainingClause,
 } from "./element.js";
 
-// Import component handlers
 import {
   printComponentClause,
   printComponentList,
   printComponentDeclaration,
-  printConditionAttribute,
-  printDeclaration,
 } from "./component.js";
 
-// Import modification handlers
 import {
   printModification,
   printClassModification,
   printArgumentList,
   printElementModification,
-  printElementReplaceable,
   printClassRedeclaration,
   printComponentRedeclaration,
-  printShortClassDefinition,
 } from "./modification.js";
 
-// Import equation handlers
 import {
-  printEquationSection,
-  printEquationList,
+  printBodyList,
+  printClauseList,
+  printElseIfBlockClause,
+  printElseWhenBlockClause,
+  printFunctionCall,
+  printIfBlock,
+  printLoopBlock,
+  printSection,
+  printWhenBlock,
+} from "./block.js";
+
+import {
   printSimpleEquation,
   printConnectClause,
-  printForEquation,
   printForIndices,
   printForIndex,
-  printIfEquation,
-  printElseIfEquationClauseList,
-  printElseIfEquationClause,
-  printWhenEquation,
-  printElseWhenEquationClauseList,
-  printElseWhenEquationClause,
-  printFunctionApplicationEquation,
 } from "./equation.js";
 
-// Import statement handlers
 import {
-  printAlgorithmSection,
-  printStatementList,
   printAssignmentStatement,
   printBreakStatement,
   printReturnStatement,
-  printWhileStatement,
-  printForStatement,
-  printIfStatement,
-  printElseIfStatementClauseList,
-  printElseIfStatementClause,
-  printWhenStatement,
-  printElseWhenStatementClauseList,
-  printElseWhenStatementClause,
-  printFunctionApplicationStatement,
   printMultipleOutputFunctionApplicationStatement,
 } from "./statement.js";
 
-// Import expression handlers
 import {
-  printExpression,
   printIfExpression,
   printElseIfClause,
-  printSimpleExpression,
   printRangeExpression,
   printBinaryExpression,
   printUnaryExpression,
-  printPrimaryExpression,
-  printEndExpression,
-  printLiteralExpression,
-  printStringLiteralExpression,
-  printUnsignedIntegerLiteralExpression,
-  printUnsignedRealLiteralExpression,
-  printLogicalLiteralExpression,
   printParenthesizedExpression,
   printOutputExpressionList,
   printExpressionList,
 } from "./expression.js";
 
-// Import array handlers
 import {
   printArrayConstructor,
   printArrayArguments,
@@ -139,45 +107,32 @@ import {
   printSubscript,
 } from "./array.js";
 
-// Import function handlers
 import {
-  printFunctionApplication,
   printFunctionCallArgs,
-  printFunctionArguments,
-  printNamedArguments,
+  printArguments,
   printNamedArgument,
   printFunctionPartialApplication,
 } from "./function.js";
 
-// Import name handlers
-import {
-  printName,
-  printComponentReference,
-  printTypeSpecifier,
-} from "./name.js";
+import { printName, printComponentReference } from "./name.js";
 
-// Import annotation handlers
 import {
   printDescriptionString,
   printAnnotationClause,
   printExternalClause,
-  printLanguageSpecification,
   printExternalFunction,
 } from "./annotation.js";
 
-// Type for print handler functions
-type PrintHandler = (
-  path: AstPath<ASTNode>,
-  options: object,
-  print: PrintFn,
-) => Doc;
+/** Nodes whose children are printed one after the other, without separator */
+const printConcatenated: PrintHandler = (path, _options, print) =>
+  printChildren(path, print);
 
 // Map of node types to handler functions
 const handlers: Record<string, PrintHandler> = {
   // Terminal nodes
-  IDENT: printIdent,
-  UNSIGNED_INTEGER: printUnsignedInteger,
-  UNSIGNED_REAL: printUnsignedReal,
+  IDENT: printToken,
+  UNSIGNED_INTEGER: printToken,
+  UNSIGNED_REAL: printToken,
   STRING: printString,
 
   // Class definitions
@@ -185,15 +140,16 @@ const handlers: Record<string, PrintHandler> = {
   stored_definition: printStoredDefinition,
   within_clause: printWithinClause,
   class_definition: printClassDefinition,
+  short_class_definition: printClassDefinition,
   class_prefixes: printClassPrefixes,
-  long_class_specifier: printLongClassSpecifier,
+  long_class_specifier: printClassBody,
+  extends_class_specifier: printClassBody,
   short_class_specifier: printShortClassSpecifier,
   derivative_class_specifier: printDerivativeClassSpecifier,
-  extends_class_specifier: printExtendsClassSpecifier,
   enumeration_class_specifier: printEnumerationClassSpecifier,
   enum_list: printEnumList,
   enumeration_literal: printEnumerationLiteral,
-  base_prefix: printBasePrefix,
+  base_prefix: printToken,
 
   // Element lists
   element_list: printElementList,
@@ -209,68 +165,65 @@ const handlers: Record<string, PrintHandler> = {
   component_clause: printComponentClause,
   component_list: printComponentList,
   component_declaration: printComponentDeclaration,
-  condition_attribute: printConditionAttribute,
-  declaration: printDeclaration,
+  declaration: printConcatenated,
 
   // Modifications
   modification: printModification,
   class_modification: printClassModification,
   argument_list: printArgumentList,
   element_modification: printElementModification,
-  element_replaceable: printElementReplaceable,
   class_redeclaration: printClassRedeclaration,
   component_redeclaration: printComponentRedeclaration,
-  short_class_definition: printShortClassDefinition,
 
   // Equations
-  equation_section: printEquationSection,
-  equation_list: printEquationList,
+  equation_section: printSection,
+  equation_list: printBodyList,
   simple_equation: printSimpleEquation,
   connect_clause: printConnectClause,
-  for_equation: printForEquation,
+  for_equation: printLoopBlock,
   for_indices: printForIndices,
   for_index: printForIndex,
-  if_equation: printIfEquation,
-  else_if_equation_clause_list: printElseIfEquationClauseList,
-  else_if_equation_clause: printElseIfEquationClause,
-  when_equation: printWhenEquation,
-  else_when_equation_clause_list: printElseWhenEquationClauseList,
-  else_when_equation_clause: printElseWhenEquationClause,
-  function_application_equation: printFunctionApplicationEquation,
+  if_equation: printIfBlock,
+  else_if_equation_clause_list: printClauseList,
+  else_if_equation_clause: printElseIfBlockClause,
+  when_equation: printWhenBlock,
+  else_when_equation_clause_list: printClauseList,
+  else_when_equation_clause: printElseWhenBlockClause,
+  function_application_equation: printFunctionCall,
 
   // Statements
-  algorithm_section: printAlgorithmSection,
-  statement_list: printStatementList,
+  algorithm_section: printSection,
+  statement_list: printBodyList,
   assignment_statement: printAssignmentStatement,
   break_statement: printBreakStatement,
   return_statement: printReturnStatement,
-  while_statement: printWhileStatement,
-  for_statement: printForStatement,
-  if_statement: printIfStatement,
-  else_if_statement_clause_list: printElseIfStatementClauseList,
-  else_if_statement_clause: printElseIfStatementClause,
-  when_statement: printWhenStatement,
-  else_when_statement_clause_list: printElseWhenStatementClauseList,
-  else_when_statement_clause: printElseWhenStatementClause,
-  function_application_statement: printFunctionApplicationStatement,
+  while_statement: printLoopBlock,
+  for_statement: printLoopBlock,
+  if_statement: printIfBlock,
+  else_if_statement_clause_list: printClauseList,
+  else_if_statement_clause: printElseIfBlockClause,
+  when_statement: printWhenBlock,
+  else_when_statement_clause_list: printClauseList,
+  else_when_statement_clause: printElseWhenBlockClause,
+  function_application_statement: printFunctionCall,
   multiple_output_function_application_statement:
     printMultipleOutputFunctionApplicationStatement,
 
   // Expressions
-  expression: printExpression,
+  expression: printConcatenated,
   if_expression: printIfExpression,
   else_if_clause: printElseIfClause,
-  simple_expression: printSimpleExpression,
+  simple_expression: printConcatenated,
   range_expression: printRangeExpression,
   binary_expression: printBinaryExpression,
   unary_expression: printUnaryExpression,
-  primary_expression: printPrimaryExpression,
-  end_expression: printEndExpression,
-  literal_expression: printLiteralExpression,
-  string_literal_expression: printStringLiteralExpression,
-  unsigned_integer_literal_expression: printUnsignedIntegerLiteralExpression,
-  unsigned_real_literal_expression: printUnsignedRealLiteralExpression,
-  logical_literal_expression: printLogicalLiteralExpression,
+  primary_expression: printConcatenated,
+  end_expression: printToken,
+  literal_expression: printConcatenated,
+  string_literal_expression: printConcatenated,
+  unsigned_integer_literal_expression: printConcatenated,
+  unsigned_real_literal_expression: printConcatenated,
+  logical_literal_expression: printToken,
   parenthesized_expression: printParenthesizedExpression,
   output_expression_list: printOutputExpressionList,
   expression_list: printExpressionList,
@@ -284,33 +237,34 @@ const handlers: Record<string, PrintHandler> = {
   subscript: printSubscript,
 
   // Function calls
-  function_application: printFunctionApplication,
+  function_application: printConcatenated,
   function_call_args: printFunctionCallArgs,
-  function_arguments: printFunctionArguments,
-  named_arguments: printNamedArguments,
+  function_arguments: printArguments,
+  named_arguments: printArguments,
   named_argument: printNamedArgument,
   function_partial_application: printFunctionPartialApplication,
 
   // Names and references
   name: printName,
   component_reference: printComponentReference,
-  type_specifier: printTypeSpecifier,
+  type_specifier: printConcatenated,
 
   // Annotations
   description_string: printDescriptionString,
   annotation_clause: printAnnotationClause,
   external_clause: printExternalClause,
-  language_specification: printLanguageSpecification,
+  language_specification: printConcatenated,
   external_function: printExternalFunction,
 };
 
 /**
  * Main print function for Modelica AST
  */
-export const printModelica: Printer<ASTNode>["print"] = (
+export const printModelica = (
   path: AstPath<ASTNode>,
   options: object,
-  print: (path: AstPath<ASTNode>) => Doc,
+  print: PrintFn,
+  args?: PrintArgs | number,
 ): Doc => {
   const node = path.getValue();
 
@@ -320,7 +274,11 @@ export const printModelica: Printer<ASTNode>["print"] = (
 
   // Comments attached to the node (see comments.ts). Handlers that have a
   // place for dangling comments print them; the rest are appended here.
-  const doc = appendDanglingComments(path, printNode(path, options, print));
+  let doc = appendDanglingComments(path, printNode(path, options, print));
+  // The comments that follow the node come after its terminator
+  if (typeof args === "object" && args.terminator) {
+    doc = [doc, args.terminator];
+  }
   const { originalText, printWidth } = options as ParserOptions<ASTNode>;
   const printed = breakAfterCommentedNode(
     node,

@@ -1,16 +1,21 @@
 /**
  * Function call handlers for Modelica printer
- * Handles: function_application, function_call_args, function_arguments, named_arguments, named_argument, function_partial_application
+ * Handles: function_call_args, function_arguments, named_arguments, named_argument, function_partial_application
  */
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
+  hasLeadingEndOfLineComment,
   hasLeadingOwnLineComment,
   hasTrailingLineComment,
+  printListBelowComment,
   printListBelowOpener,
+  printListNextToOpener,
 } from "./comments.js";
 import {
+  callField,
+  fieldNode,
   group,
   indent,
   line,
@@ -23,40 +28,35 @@ import {
   currentSkewGroup,
   isInsideAnnotation,
   isGraphicalPrimitive,
-  isFirstLevelAnnotationAttribute,
   isInsideChoicesAnnotation,
   isInsideGraphicalPrimitive,
-  getAnnotationElementName,
   printAtPosition,
+  printField,
   type PrintFn,
 } from "./utils.js";
 
-/**
- * Print function_application node
- */
-export function printFunctionApplication(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
+/** Fields of a call that hold a list of arguments, in source order */
+const ARGUMENT_LISTS = ["arguments", "namedArguments"];
 
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "component_reference" || child.type === "name") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "function_call_args") {
-      parts.push(path.call(print, "children", i));
-    } else if (
-      child.type === "initial" ||
-      child.type === "der" ||
-      child.type === "pure"
-    ) {
-      parts.push(child.text ?? child.type);
-    }
-  }
-  return parts;
+/**
+ * Print the arguments of a call, positional then named (MLS 3.7 section A.2.7
+ * Expressions, function-arguments).
+ *
+ * Arguments print in "mid-line" position: even when the call breaks and an
+ * argument starts its own line, an if-expression argument reads best with
+ * its then/else branches indented past `if`.
+ */
+function printCallArguments(path: AstPath<ASTNode>, print: PrintFn): Doc[] {
+  return ARGUMENT_LISTS.filter((field) => fieldNode(path.node, field)).flatMap(
+    (field) =>
+      callField(path, field, (listPath) =>
+        listPath.map(
+          (argumentPath) =>
+            printAtPosition("mid-line", () => print(argumentPath)),
+          "children",
+        ),
+      ),
+  );
 }
 
 /**
@@ -67,140 +67,47 @@ export function printFunctionCallArgs(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
+  const { node } = path;
+
+  // Reduction expression, e.g. `sum(e for i in 1:n)` (MLS 3.7 section 10.3.4.1
+  // Reduction Expressions)
+  if (fieldNode(node, "indices")) {
+    return group([
+      "(",
+      printField(path, print, "index"),
+      " for ",
+      printField(path, print, "indices"),
+      ")",
+    ]);
+  }
 
   if (node.children.length === 0) {
     return "()";
   }
-  const inAnnotation = isInsideAnnotation(path);
 
-  if (inAnnotation) {
-    const args = path.map(print, "children");
+  if (isInsideAnnotation(path)) {
     const parent = path.getParentNode();
-    const funcName = parent ? getAnnotationElementName(parent) : null;
-
-    if (
-      parent &&
-      parent.type === "function_application" &&
-      isGraphicalPrimitive(parent)
-    ) {
-      const argsChild = node.children[0];
-      if (
-        argsChild &&
-        (argsChild.type === "named_arguments" ||
-          argsChild.type === "function_arguments")
-      ) {
-        const individualArgs: Doc[] = [];
-        for (let i = 0; i < argsChild.children.length; i++) {
-          individualArgs.push(
-            path.call(print, "children", 0, "children", i),
-          );
-        }
-        if (individualArgs.length === 0) return "()";
-        if (hasLeadingOwnLineComment(argsChild.children[0])) {
-          // The first argument cannot stay next to the parenthesis
-          return printListBelowOpener("(", individualArgs, ")");
-        }
-        if (individualArgs.length === 1)
-          return ["(", individualArgs[0], ")"];
-        return [
-          "(",
-          individualArgs[0],
-          ",",
-          indent([
-            hardline,
-            join([",", hardline], individualArgs.slice(1)),
-            ")",
-          ]),
-        ];
+    if (parent && isGraphicalPrimitive(parent)) {
+      const args = printCallArguments(path, print);
+      // A comment leading the first argument rules out the place next to the
+      // parenthesis
+      const [first] = node.children[0].children;
+      if (hasLeadingOwnLineComment(first)) {
+        return printListBelowOpener("(", args, ")");
       }
-      if (args.length === 0) return "()";
-      if (args.length === 1) return ["(", args[0], ")"];
-      return [
-        "(",
-        args[0],
-        ",",
-        indent([hardline, join([",", hardline], args.slice(1)), ")"]),
-      ];
+      return hasLeadingEndOfLineComment(first)
+        ? printListBelowComment("(", args, ")")
+        : printListNextToOpener("(", args, ")");
     }
 
-    if (funcName === "choices") {
-      if (args.length === 0) return "()";
-      return group([
-        "(",
-        indent([hardline, join([",", hardline], args)]),
-        ")",
-      ]);
+    const lists = path.map(print, "children");
+    if (lists.length === 1) {
+      return group(["(", lists[0], ")"]);
     }
-
-    const isFirstLevel = isFirstLevelAnnotationAttribute(path);
-
-    if (isFirstLevel) {
-      if (args.length === 0) return "()";
-      if (args.length === 1) return ["(", args[0], ")"];
-      return [
-        "(",
-        args[0],
-        ",",
-        indent([hardline, join([",", hardline], args.slice(1)), ")"]),
-      ];
-    }
-
-    if (args.length === 0) return "()";
-    if (args.length === 1) {
-      return group(["(", args[0], ")"]);
-    }
-    return group(["(", indent([softline, join([",", line], args), ")"])]);
+    return group(["(", indent([softline, join([",", line], lists), ")"])]);
   }
 
-  // Check for iterator/comprehension syntax
-  const hasForClause = node.children.some((c) => c.type === "for");
-  if (hasForClause) {
-    const parts: Doc[] = ["("];
-    for (let i = 0; i < node.children.length; i++) {
-      const child = node.children[i];
-      if (
-        child.type === "expression" ||
-        child.type === "simple_expression"
-      ) {
-        parts.push(path.call(print, "children", i));
-      } else if (child.type === "for") {
-        parts.push(" for ");
-      } else if (child.type === "for_indices") {
-        parts.push(path.call(print, "children", i));
-      }
-    }
-    parts.push(")");
-    return group(parts);
-  }
-
-  // Extract all arguments from both function_arguments and named_arguments.
-  // Arguments print in "mid-line" position: even when the call breaks and an
-  // argument starts its own line, an if-expression argument reads best with
-  // its then/else branches indented past `if`.
-  const allArgs: Doc[] = [];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (
-      child.type === "function_arguments" ||
-      child.type === "named_arguments"
-    ) {
-      for (let j = 0; j < child.children.length; j++) {
-        const argChild = child.children[j];
-        if (argChild.type !== "," && argChild.text !== ",") {
-          const childIdx = i;
-          const argIdx = j;
-          allArgs.push(
-            printAtPosition("mid-line", () =>
-              path.call(print, "children", childIdx, "children", argIdx),
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  if (allArgs.length === 0) return "()";
+  const allArgs = printCallArguments(path, print);
 
   // A call opening on the first line of a broken binding value sits two
   // columns right of the indentation state (see formatFluidAssignmentRhs);
@@ -242,111 +149,39 @@ export function printFunctionCallArgs(
 }
 
 /**
- * Print function_arguments node
+ * Print function_arguments and named_arguments nodes. Only calls in an
+ * annotation print these lists as a whole: the others lay out the individual
+ * arguments (see printFunctionCallArgs and printFunctionPartialApplication).
  */
-export function printFunctionArguments(
+export function printArguments(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const inAnnotation = isInsideAnnotation(path);
+  const args = path.map(print, "children");
 
-  if (inAnnotation) {
-    const args: Doc[] = [];
-    for (let i = 0; i < node.children.length; i++) {
-      const child = node.children[i];
-      if (child.type !== "," && child.text !== ",") {
-        args.push(path.call(print, "children", i));
-      }
-    }
-
-    if (isInsideChoicesAnnotation(path)) {
-      return join([",", line], args);
-    }
-
-    if (isInsideGraphicalPrimitive(path)) {
-      // Continuation lines of a nested call's argument list (e.g. inside
-      // DynamicSelect) indent one step past the line the call starts on.
-      return indent(join([",", line], args));
-    }
-
-    const fillItems: Doc[] = [];
-    for (let i = 0; i < args.length; i++) {
-      if (i > 0) {
-        // A `//` comment after the previous argument ends the line
-        fillItems.push([
-          ",",
-          hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
-        ]);
-      }
-      fillItems.push(args[i]);
-    }
-    return fill(fillItems);
+  if (isInsideChoicesAnnotation(path)) {
+    return join([",", line], args);
   }
 
-  const nonCommaArgs: Doc[] = [];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type !== "," && child.text !== ",") {
-      nonCommaArgs.push(path.call(print, "children", i));
-    }
-  }
-  return join([",", line], nonCommaArgs);
-}
-
-/**
- * Print named_arguments node
- */
-export function printNamedArguments(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  const inAnnotation = isInsideAnnotation(path);
-
-  if (inAnnotation) {
-    const args: Doc[] = [];
-    for (let i = 0; i < node.children.length; i++) {
-      const child = node.children[i];
-      if (child.type !== "," && child.text !== ",") {
-        args.push(path.call(print, "children", i));
-      }
-    }
-
-    if (isInsideChoicesAnnotation(path)) {
-      return join([",", line], args);
-    }
-
-    if (isInsideGraphicalPrimitive(path)) {
-      // Continuation lines of a nested call's argument list (e.g. inside
-      // DynamicSelect) indent one step past the line the call starts on.
-      return indent(join([",", line], args));
-    }
-
-    const fillItems: Doc[] = [];
-    for (let i = 0; i < args.length; i++) {
-      if (i > 0) {
-        // A `//` comment after the previous argument ends the line
-        fillItems.push([
-          ",",
-          hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
-        ]);
-      }
-      fillItems.push(args[i]);
-    }
-    return fill(fillItems);
+  if (isInsideGraphicalPrimitive(path)) {
+    // Continuation lines of a nested call's argument list (e.g. inside
+    // DynamicSelect) indent one step past the line the call starts on.
+    return indent(join([",", line], args));
   }
 
-  const nonCommaNamedArgs: Doc[] = [];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type !== "," && child.text !== ",") {
-      nonCommaNamedArgs.push(path.call(print, "children", i));
-    }
-  }
-  return join([",", line], nonCommaNamedArgs);
+  const { children } = path.node;
+  return fill(
+    args.flatMap((arg, i) =>
+      i === 0
+        ? [arg]
+        : [
+            // A `//` comment after the previous argument ends the line
+            [",", hasTrailingLineComment(children[i - 1]) ? hardline : line],
+            arg,
+          ],
+    ),
+  );
 }
 
 /**
@@ -357,80 +192,32 @@ export function printNamedArgument(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    const idx = i;
-    if (child.type === "IDENT") {
-      parts.push(child.text ?? "", "=");
-    } else {
-      // The value is glued after `name=`; it indents its own continuation
-      // lines, so no indent wrapper is needed here.
-      parts.push(
-        printAtPosition("mid-line", () => path.call(print, "children", idx)),
-      );
-    }
-  }
-  return parts;
+  return [
+    printField(path, print, "identifier"),
+    "=",
+    // The value is glued after `name=`; it indents its own continuation
+    // lines, so no indent wrapper is needed here.
+    printAtPosition("mid-line", () => printField(path, print, "expression")),
+  ];
 }
 
 /**
- * Print function_partial_application node
- * 
- * Grammar: "function" type_specifier "(" optional(named_arguments) ")"
+ * Print function_partial_application node:
+ * `function type-specifier "(" [ named-arguments ] ")"` (MLS 3.7 section
+ * A.2.7 Expressions)
  */
 export function printFunctionPartialApplication(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["function "];
-  
-  // Find type_specifier and named_arguments indices
-  let typeSpecifierIdx = -1;
-  let namedArgsIdx = -1;
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "type_specifier") {
-      typeSpecifierIdx = i;
-    } else if (child.type === "named_arguments") {
-      namedArgsIdx = i;
-    }
-  }
-  
-  if (typeSpecifierIdx >= 0) {
-    parts.push(path.call(print, "children", typeSpecifierIdx));
-  }
-  
-  if (namedArgsIdx >= 0) {
-    // Extract individual named arguments (skip commas)
-    const namedArgsNode = node.children[namedArgsIdx];
-    const args: Doc[] = [];
-    for (let j = 0; j < namedArgsNode.children.length; j++) {
-      const argChild = namedArgsNode.children[j];
-      if (argChild.type !== "," && argChild.text !== ",") {
-        args.push(path.call(print, "children", namedArgsIdx, "children", j));
-      }
-    }
-    
-    if (args.length === 0) {
-      parts.push("()");
-    } else if (args.length === 1) {
-      parts.push(group(["(", indent([softline, args[0]]), ")"]));
-    } else {
-      // Use group with indent so that either all args fit inline or all break
-      parts.push(group([
-        "(",
-        indent([softline, join([",", line], args)]),
-        ")",
-      ]));
-    }
-  } else {
-    parts.push("()");
-  }
-  
-  return parts;
+  const args = printCallArguments(path, print);
+  return [
+    "function ",
+    printField(path, print, "typeSpecifier"),
+    // Either all args fit inline or all break
+    args.length > 0
+      ? group(["(", indent([softline, join([",", line], args)]), ")"])
+      : "()",
+  ];
 }

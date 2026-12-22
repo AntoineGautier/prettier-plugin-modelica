@@ -17,28 +17,42 @@ import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { printDanglingComments } from "./comments.js";
 import {
+  fieldNode,
   group,
   hardline,
   indent,
   join,
   line,
+  printField,
+  printOptional,
+  printTerminated,
   printTrailingDescription,
   type PrintFn,
 } from "./utils.js";
 
-const isBodyList = (node: ASTNode): boolean =>
-  node.type === "equation_list" || node.type === "statement_list";
-
-const isClauseList = (node: ASTNode): boolean =>
-  node.type.endsWith("_clause_list");
-
-function printKeyword(path: AstPath<ASTNode>, print: PrintFn, i: number): Doc {
-  return indent(path.call(print, "children", i));
+/**
+ * Print the `then`, `else` or `loop` of the node, if any. These keywords have
+ * no field in the grammar.
+ */
+function printKeyword(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  keyword: "then" | "else" | "loop",
+): Doc {
+  const index = path.node.children.findIndex(
+    (child) => !child.isNamed && child.type === keyword,
+  );
+  return index === -1 ? "" : indent(path.call(print, "children", index));
 }
 
-function printBody(path: AstPath<ASTNode>, print: PrintFn, i: number): Doc {
-  return indent([hardline, path.call(print, "children", i)]);
+/** Print the body in the given field, which is absent if the body is empty */
+function printBody(path: AstPath<ASTNode>, print: PrintFn, field: string): Doc {
+  return printOptional(path, print, field, (doc) => indent([hardline, doc]));
 }
+
+/** Field of the only body of a node: `equations` or `statements` */
+const bodyField = (node: ASTNode): "equations" | "statements" =>
+  fieldNode(node, "equations") ? "equations" : "statements";
 
 /**
  * Print the `end` line of a block, with the description that may follow it
@@ -46,30 +60,38 @@ function printBody(path: AstPath<ASTNode>, print: PrintFn, i: number): Doc {
  * description)
  */
 function printEnd(path: AstPath<ASTNode>, print: PrintFn, end: string): Doc {
-  return [hardline, group([end, ...printTrailingDescription(path, print), ";"])];
+  return [hardline, group([end, printTrailingDescription(path, print)])];
 }
 
 /**
  * Print function_application_equation and function_application_statement
  * nodes: `function-call description` (MLS 3.7 section A.2.6 Equations)
  */
-export function printFunctionCall(path: AstPath<ASTNode>, print: PrintFn): Doc {
-  const node = path.node;
-  const parts: Doc[] = [];
-  for (let i = 0; i < node.children.length; i++) {
-    const type = node.children[i].type;
-    if (type === "component_reference" || type === "function_call_args") {
-      parts.push(path.call(print, "children", i));
-    }
-  }
-  return group([...parts, ...printTrailingDescription(path, print), ";"]);
+export function printFunctionCall(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
+  return group([
+    printField(path, print, "functionReference"),
+    printField(path, print, "arguments"),
+    printTrailingDescription(path, print),
+  ]);
 }
 
 /**
- * Print equation_list and statement_list nodes
+ * Print equation_list and statement_list nodes: `{ some-equation ";" }` and
+ * `{ statement ";" }` (MLS 3.7 section A.2.6 Equations)
  */
-export function printBodyList(path: AstPath<ASTNode>, print: PrintFn): Doc {
-  return join(hardline, path.map(print, "children"));
+export function printBodyList(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
+  return join(
+    hardline,
+    path.map((childPath) => printTerminated(childPath, print), "children"),
+  );
 }
 
 /**
@@ -77,16 +99,15 @@ export function printBodyList(path: AstPath<ASTNode>, print: PrintFn): Doc {
  */
 export function printSection(
   path: AstPath<ASTNode>,
+  _options: object,
   print: PrintFn,
-  keyword: "equation" | "algorithm",
 ): Doc {
-  const node = path.node;
+  const { node } = path;
   const content: Doc[] = [];
 
-  for (let i = 0; i < node.children.length; i++) {
-    if (isBodyList(node.children[i])) {
-      content.push(path.call(print, "children", i));
-    }
+  const body = bodyField(node);
+  if (fieldNode(node, body)) {
+    content.push(printField(path, print, body));
   }
   // Comments of a section that has no equation or statement to carry them
   const dangling = printDanglingComments(path);
@@ -94,38 +115,50 @@ export function printSection(
     content.push(dangling);
   }
 
-  const isInitial = node.children.some((c) => c.type === "initial");
-  const parts: Doc[] = [isInitial ? `initial ${keyword}` : keyword];
-  if (content.length > 0) {
-    parts.push(indent([hardline, join(hardline, content)]));
-  }
-  return parts;
+  return [
+    printOptional(path, print, "initial", (doc) => [doc, " "]),
+    node.type === "equation_section" ? "equation" : "algorithm",
+    content.length > 0
+      ? indent([hardline, join(hardline, content)])
+      : "",
+  ];
+}
+
+/**
+ * Print the condition of an `if` or `elseif` up to its `then`
+ */
+function printIfHeader(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  keyword: "if" | "elseif",
+): Doc {
+  return [
+    group([keyword, " ", printField(path, print, "condition"), line]),
+    printKeyword(path, print, "then"),
+  ];
 }
 
 /**
  * Print if_equation and if_statement nodes
  */
-export function printIfBlock(path: AstPath<ASTNode>, print: PrintFn): Doc {
-  const node = path.node;
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "expression") {
-      parts.push(group(["if ", path.call(print, "children", i), line]));
-    } else if (child.type === "then") {
-      parts.push(printKeyword(path, print, i));
-    } else if (child.type === "else") {
-      parts.push(hardline, printKeyword(path, print, i));
-    } else if (isBodyList(child)) {
-      parts.push(printBody(path, print, i));
-    } else if (isClauseList(child)) {
-      parts.push(hardline, path.call(print, "children", i));
-    }
-  }
-
-  parts.push(printEnd(path, print, "end if"));
-  return parts;
+export function printIfBlock(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
+  const [thenBody, elseBody] =
+    path.node.type === "if_equation"
+      ? ["thenEquations", "elseEquations"]
+      : ["thenStatements", "elseStatements"];
+  const elseKeyword = printKeyword(path, print, "else");
+  return [
+    printIfHeader(path, print, "if"),
+    printBody(path, print, thenBody),
+    printOptional(path, print, "elseIfClauses", (doc) => [hardline, doc]),
+    elseKeyword ? [hardline, elseKeyword] : "",
+    printBody(path, print, elseBody),
+    printEnd(path, print, "end if"),
+  ];
 }
 
 /**
@@ -133,59 +166,54 @@ export function printIfBlock(path: AstPath<ASTNode>, print: PrintFn): Doc {
  */
 export function printElseIfBlockClause(
   path: AstPath<ASTNode>,
+  _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.node;
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "expression") {
-      parts.push(group(["elseif ", path.call(print, "children", i), line]));
-    } else if (child.type === "then") {
-      parts.push(printKeyword(path, print, i));
-    } else if (isBodyList(child)) {
-      parts.push(printBody(path, print, i));
-    }
-  }
-  return parts;
+  return [
+    printIfHeader(path, print, "elseif"),
+    printBody(path, print, bodyField(path.node)),
+  ];
 }
 
 /**
- * Print when_equation, when_statement and their elsewhen clauses
+ * Print the condition and the body of a `when` or `elsewhen`
  */
 function printWhenClause(
   path: AstPath<ASTNode>,
   print: PrintFn,
   keyword: "when" | "elsewhen",
-): Doc[] {
-  const node = path.node;
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "expression") {
-      parts.push(keyword, " ", path.call(print, "children", i));
-    } else if (child.type === "then") {
-      parts.push(" ", printKeyword(path, print, i));
-    } else if (isBodyList(child)) {
-      parts.push(printBody(path, print, i));
-    } else if (isClauseList(child)) {
-      parts.push(hardline, path.call(print, "children", i));
-    }
-  }
-  return parts;
+): Doc {
+  return [
+    keyword,
+    " ",
+    printField(path, print, "condition"),
+    " ",
+    printKeyword(path, print, "then"),
+    printBody(path, print, bodyField(path.node)),
+  ];
 }
 
-export function printWhenBlock(path: AstPath<ASTNode>, print: PrintFn): Doc {
+/**
+ * Print when_equation and when_statement nodes
+ */
+export function printWhenBlock(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
   return [
-    ...printWhenClause(path, print, "when"),
+    printWhenClause(path, print, "when"),
+    printOptional(path, print, "elseWhenClauses", (doc) => [hardline, doc]),
     printEnd(path, print, "end when"),
   ];
 }
 
+/**
+ * Print else_when_equation_clause and else_when_statement_clause nodes
+ */
 export function printElseWhenBlockClause(
   path: AstPath<ASTNode>,
+  _options: object,
   print: PrintFn,
 ): Doc {
   return printWhenClause(path, print, "elsewhen");
@@ -196,30 +224,31 @@ export function printElseWhenBlockClause(
  */
 export function printLoopBlock(
   path: AstPath<ASTNode>,
+  _options: object,
   print: PrintFn,
-  keyword: "for" | "while",
 ): Doc {
-  const node = path.node;
-  const parts: Doc[] = [keyword, " "];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "for_indices" || child.type === "expression") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "loop") {
-      parts.push(" ", printKeyword(path, print, i));
-    } else if (isBodyList(child)) {
-      parts.push(printBody(path, print, i));
-    }
-  }
-
-  parts.push(printEnd(path, print, `end ${keyword}`));
-  return parts;
+  const [keyword, header] =
+    path.node.type === "while_statement"
+      ? ["while", "condition"]
+      : ["for", "indices"];
+  return [
+    keyword,
+    " ",
+    printField(path, print, header),
+    " ",
+    printKeyword(path, print, "loop"),
+    printBody(path, print, bodyField(path.node)),
+    printEnd(path, print, `end ${keyword}`),
+  ];
 }
 
 /**
  * Print the clause lists (else_if_*_clause_list, else_when_*_clause_list)
  */
-export function printClauseList(path: AstPath<ASTNode>, print: PrintFn): Doc {
+export function printClauseList(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
   return join(hardline, path.map(print, "children"));
 }

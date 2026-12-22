@@ -7,6 +7,8 @@ import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { hasLeadingOwnLineComment, hasTrailingLineComment } from "./comments.js";
 import {
+  callField,
+  fieldNode,
   group,
   indent,
   line,
@@ -18,9 +20,8 @@ import {
   isInsideAnnotation,
   isCoordinateArray,
   isGraphicsArray,
-  isGraphicalPrimitive,
   printAtPosition,
-  printChildren,
+  printField,
   type PrintFn,
 } from "./utils.js";
 
@@ -48,66 +49,10 @@ export function printArrayConstructor(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const args = path.map(print, "children");
-  const inAnnotation = isInsideAnnotation(path);
-
-  if (startsBelowOpener(node.children[0])) {
-    return ["{", indent([hardline, args]), "}"];
-  }
-
-  if (inAnnotation) {
-    // Check if this is a coordinate/numerical array - keep compact
-    if (isCoordinateArray(node)) {
-      return ["{", join(",", args), "}"];
-    }
-
-    // Check if this is a graphics array
-    if (isGraphicsArray(path)) {
-      if (args.length === 0) return "{}";
-      if (args.length === 1) return ["{", args[0], "}"];
-      return [
-        "{",
-        args[0],
-        ",",
-        indent([hardline, join([",", hardline], args.slice(1))]),
-        "}",
-      ];
-    }
-
-    // Check if array contains graphical primitives
-    const hasGraphicalPrimitives = node.children.some((child) => {
-      if (child.type === "function_application")
-        return isGraphicalPrimitive(child);
-      if (child.type.includes("expression")) {
-        const funcApp = child.children?.find(
-          (c) => c.type === "function_application",
-        );
-        if (funcApp) return isGraphicalPrimitive(funcApp);
-      }
-      return false;
-    });
-
-    if (hasGraphicalPrimitives) {
-      if (args.length === 0) return "{}";
-      if (args.length === 1) return ["{", args[0], "}"];
-      return [
-        "{",
-        args[0],
-        ",",
-        indent([hardline, join([",", hardline], args.slice(1))]),
-        "}",
-      ];
-    }
-
-    // Default for other arrays in annotations
-    if (args.length === 0) return "{}";
-    return group(["{", join([",", line], args), "}"]);
-  }
-
-  // Non-annotation arrays
-  if (args.length === 0) return "{}";
-  return group(["{", args[0], "}"]);
+  const args = printField(path, print, "arguments");
+  return startsBelowOpener(fieldNode(path.node, "arguments"))
+    ? ["{", indent([hardline, args]), "}"]
+    : group(["{", args, "}"]);
 }
 
 /**
@@ -118,63 +63,42 @@ export function printArrayArguments(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const inAnnotation = isInsideAnnotation(path);
+  const { node } = path;
 
-  if (inAnnotation) {
-    const args = path.map(print, "children");
-    // A comment leading an element ends its line: one element per line
-    if (node.children.some((child) => hasLeadingOwnLineComment(child))) {
-      return join([",", hardline], args);
-    }
-    if (isCoordinateArray(node)) {
-      return join(",", args);
-    }
-
-    if (isGraphicsArray(path)) {
-      return join([",", hardline], args);
-    }
-
-    const hasGraphicalPrimitives = node.children.some((child) => {
-      if (child.type === "function_application")
-        return isGraphicalPrimitive(child);
-      if (child.type.includes("expression")) {
-        const funcApp = child.children?.find(
-          (c) => c.type === "function_application",
-        );
-        if (funcApp) return isGraphicalPrimitive(funcApp);
-      }
-      return false;
-    });
-
-    if (hasGraphicalPrimitives) {
-      return join([",", hardline], args);
-    }
-
-    return join(",", args);
+  if (isInsideAnnotation(path)) {
+    // One element per line for the graphical primitives, and if a comment
+    // leading an element ends its line
+    const onePerLine =
+      node.children.some((child) => hasLeadingOwnLineComment(child)) ||
+      (isGraphicsArray(path) && !isCoordinateArray(node));
+    return join(
+      onePerLine ? [",", hardline] : ",",
+      path.map(print, "children"),
+    );
   }
 
-  // Non-annotation: first element hugs opener, subsequent elements break with continuation indent
-  if (node.children.length === 0) return "";
-  if (node.children.length === 1) return path.call(print, "children", 0);
-
-  const first = path.call(print, "children", 0);
-  const continuationParts: Doc[] = [];
-  for (let i = 1; i < node.children.length; i++) {
-    const idx = i;
-    continuationParts.push(
+  // First element hugs opener, subsequent elements break with continuation
+  // indent
+  const parts: Doc[] = [];
+  path.each((childPath, i) => {
+    if (i === 0) {
+      parts.push(print(childPath));
+      return;
+    }
+    parts.push(
       ",",
       group([
         // A `//` comment after the previous element ends the line
-        hasTrailingLineComment(node.children[idx - 1]) ? hardline : line,
-        printAtPosition("mid-line", () => path.call(print, "children", idx)),
+        hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
+        printAtPosition("mid-line", () => print(childPath)),
       ]),
     );
-  }
+  }, "children");
   // Below the opener, the elements are already indented relative to it
+  const [first, ...continuation] = parts;
   return [
     first,
-    startsBelowOpener(node) ? continuationParts : indent(continuationParts),
+    startsBelowOpener(node) ? continuation : indent(continuation),
   ];
 }
 
@@ -187,9 +111,8 @@ export function printArrayConcatenation(
   print: PrintFn,
 ): Doc {
   const rows = path.map(print, "children");
-  const inAnnotation = isInsideAnnotation(path);
 
-  if (inAnnotation) {
+  if (isInsideAnnotation(path)) {
     return group(["[", join("; ", rows), "]"]);
   }
 
@@ -217,23 +140,14 @@ export function printArrayComprehension(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
   const skewGroupId = currentSkewGroup();
-  const content: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    const idx = i;
-    if (child.type === "for") {
-      // Skip - we add "for" manually with for_indices
-    } else if (child.type === "for_indices") {
-      content.push(" for ", path.call(print, "children", idx));
-    } else {
-      content.push(
-        printAtPosition("mid-line", () => path.call(print, "children", idx)),
-      );
-    }
-  }
+  const content: Doc[] = [
+    callField(path, "expression", (bodyPath) =>
+      printAtPosition("mid-line", () => print(bodyPath)),
+    ),
+    " for ",
+    printField(path, print, "indices"),
+  ];
 
   return [
     "{",
@@ -254,16 +168,15 @@ export function printArraySubscripts(
 }
 
 /**
- * Print subscript node
+ * Print subscript node: `":" | expression` (MLS 3.7 section A.2.7
+ * Expressions)
  */
 export function printSubscript(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  if (node.text === ":") {
-    return ":";
-  }
-  return printChildren(path, print);
+  return fieldNode(path.node, "expression")
+    ? printField(path, print, "expression")
+    : ":";
 }

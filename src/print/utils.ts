@@ -11,7 +11,118 @@ import type { ASTNode } from "../parser.js";
 // Type Definitions
 // ===========================================
 
-export type PrintFn = (path: AstPath<ASTNode>) => Doc;
+/** What a printer can pass to the print of a child */
+export interface PrintArgs {
+  /** Text that ends the child, printed in front of its trailing comments */
+  terminator?: string;
+}
+
+/** `args` is a number in `path.map(print)`, which passes the child's index */
+export type PrintFn = (
+  path: AstPath<ASTNode>,
+  args?: PrintArgs | number,
+) => Doc;
+
+/** Printer of a node type (see index.ts) */
+export type PrintHandler = (
+  path: AstPath<ASTNode>,
+  options: object,
+  print: PrintFn,
+) => Doc;
+
+// ===========================================
+// Access by Grammar Field
+// ===========================================
+
+/** The child of `node` in the given field of its grammar rule, if any */
+export function fieldNode(
+  node: ASTNode | null | undefined,
+  field: string,
+): ASTNode | undefined {
+  return node?.children.find((child) => child.fieldName === field);
+}
+
+/**
+ * Call `callback` with the path of the child in the given field. The child
+ * has to exist: a wrong field name fails instead of dropping code.
+ */
+export function callField<T>(
+  path: AstPath<ASTNode>,
+  field: string,
+  callback: (path: AstPath<ASTNode>) => T,
+): T {
+  const { node } = path;
+  const index = node.children.findIndex((child) => child.fieldName === field);
+  if (index === -1) {
+    throw new Error(`${node.type} has no field ${field}`);
+  }
+  return path.call(callback, "children", index);
+}
+
+/** Print the child in the given field, which has to exist */
+export function printField(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  field: string,
+): Doc {
+  return callField(path, field, (childPath) => print(childPath));
+}
+
+/**
+ * Print the child in an optional field, laid out by `format`. Prints nothing
+ * if there is no such child.
+ */
+export function printOptional(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  field: string,
+  format: (doc: Doc) => Doc = (doc) => doc,
+): Doc {
+  return fieldNode(path.node, field)
+    ? format(printField(path, print, field))
+    : "";
+}
+
+/** Print all the children in a field that can be repeated */
+export function printRepeated(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  field: string,
+): Doc[] {
+  const docs: Doc[] = [];
+  path.each((childPath) => {
+    if (childPath.node.fieldName === field) {
+      docs.push(print(childPath));
+    }
+  }, "children");
+  return docs;
+}
+
+/**
+ * Print the prefix keywords (`final`, `each`, `parameter`, ...) of the node,
+ * each followed by a space. They are its only children that are not named.
+ */
+export function printPrefixes(path: AstPath<ASTNode>, print: PrintFn): Doc[] {
+  const docs: Doc[] = [];
+  path.each((childPath) => {
+    if (!childPath.node.isNamed) {
+      docs.push(print(childPath), " ");
+    }
+  }, "children");
+  return docs;
+}
+
+/**
+ * Print a child that is followed by `;`. The `;` belongs to the rule of the
+ * parent (e.g. `element-list : { element ";" }`, MLS 3.7 section A.2.2 Class
+ * Definition), which is why the parent asks for it.
+ */
+export function printTerminated(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+): Doc {
+  return print(path, { terminator: ";" });
+}
 
 // ===========================================
 // Re-export Prettier Doc Builders
@@ -235,16 +346,14 @@ export function printTrailingDescription(
   path: AstPath<ASTNode>,
   print: PrintFn,
 ): Doc[] {
-  const parts: Doc[] = [];
-  path.each((childPath) => {
-    const type = childPath.node.type;
-    if (type === "description_string") {
-      parts.push(formatTrailingDescription(print(childPath)));
-    } else if (type === "annotation_clause") {
-      parts.push(indent([hardline, print(childPath)]));
-    }
-  }, "children");
-  return parts;
+  return [
+    printOptional(path, print, "descriptionString", (doc) =>
+      formatTrailingDescription(doc),
+    ),
+    printOptional(path, print, "annotationClause", (doc) =>
+      indent([hardline, doc]),
+    ),
+  ];
 }
 
 /**
@@ -327,7 +436,7 @@ function elementModificationName(
   node: ASTNode | null | undefined,
 ): string | null {
   if (node?.type !== "element_modification") return null;
-  return node.children.find((c) => c.type === "name")?.text ?? null;
+  return fieldNode(node, "name")?.text ?? null;
 }
 
 /**
@@ -393,34 +502,12 @@ export function isInsideClassModification(path: AstPath<ASTNode>): boolean {
 }
 
 /**
- * Check if we're a first-level attribute inside an annotation
- */
-export function isFirstLevelAnnotationAttribute(
-  path: AstPath<ASTNode>,
-): boolean {
-  try {
-    const grandparent = path.getParentNode(1);
-    const greatGrandparent = path.getParentNode(2);
-
-    return (
-      grandparent?.type === "class_modification" &&
-      greatGrandparent?.type === "annotation_clause"
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Check if a node represents a graphical primitive function call
  */
 export function isGraphicalPrimitive(node: ASTNode): boolean {
   if (node.type !== "function_application") return false;
-  const nameChild = node.children.find(
-    (c) => c.type === "component_reference" || c.type === "name",
-  );
-  if (!nameChild) return false;
-  const ident = nameChild.text?.split(".").pop() || "";
+  const ident =
+    fieldNode(node, "functionReference")?.text?.split(".").pop() ?? "";
   return GRAPHICAL_PRIMITIVES.has(ident);
 }
 
@@ -450,15 +537,10 @@ export function isGraphicsArray(path: AstPath<ASTNode>): boolean {
  * Check if this class_modification's parent element_modification is 'choices'
  */
 export function isChoicesLevel(path: AstPath<ASTNode>): boolean {
-  const parent = path.getParentNode();
-  if (parent?.type === "modification") {
-    const grandparent = path.getParentNode(1);
-    if (grandparent?.type === "element_modification") {
-      const nameChild = grandparent.children?.find((c) => c.type === "name");
-      if (nameChild?.text === "choices") return true;
-    }
-  }
-  return false;
+  return (
+    path.getParentNode()?.type === "modification" &&
+    elementModificationName(path.getParentNode(1)) === "choices"
+  );
 }
 
 /**
@@ -482,8 +564,7 @@ export function isCoordinateArray(node: ASTNode): boolean {
     if (
       n.type === "literal_expression" ||
       n.type === "UNSIGNED_INTEGER" ||
-      n.type === "UNSIGNED_REAL" ||
-      n.type === "number"
+      n.type === "UNSIGNED_REAL"
     )
       return true;
     if (n.type === "unary_expression" && n.children.length <= 2) {
@@ -510,25 +591,10 @@ export function isCoordinateArray(node: ASTNode): boolean {
  * Check if a named_element contains a class definition (function, model, package, etc.)
  */
 export function isClassDefinitionElement(node: ASTNode): boolean {
-  if (node.type !== "named_element") return false;
-  return node.children.some((child) => child.type === "class_definition");
-}
-
-/**
- * Get the name of a function application or element modification
- */
-export function getAnnotationElementName(node: ASTNode): string | null {
-  if (node.type === "function_application") {
-    const nameChild = node.children.find(
-      (c) => c.type === "component_reference" || c.type === "name",
-    );
-    return nameChild?.text?.split(".").pop() || null;
-  }
-  if (node.type === "element_modification") {
-    const nameChild = node.children.find((c) => c.type === "name");
-    return nameChild?.text || null;
-  }
-  return null;
+  return (
+    node.type === "named_element" &&
+    fieldNode(node, "classDefinition") !== undefined
+  );
 }
 
 /**
@@ -567,40 +633,4 @@ export function printChildrenWithSpaces(
   }
 
   return parts;
-}
-
-/**
- * Extract modification prefix (each, final) from element_modification node
- */
-export function extractModificationPrefix(node: ASTNode): string {
-  const text = node.text ?? "";
-  const firstChild = node.children[0];
-  if (!firstChild) return "";
-
-  const startRow = node.range.start.row;
-  const startCol = node.range.start.column;
-  const childStartRow = firstChild.range.start.row;
-  const childStartCol = firstChild.range.start.column;
-
-  if (startRow === childStartRow) {
-    if (childStartCol > startCol) {
-      const lines = text.split("\n");
-      const prefixText = lines[0].substring(0, childStartCol - startCol).trim();
-      return prefixText;
-    }
-  } else {
-    const lines = text.split("\n");
-    const prefixText = lines[0].trim();
-    return prefixText;
-  }
-
-  return "";
-}
-
-/**
- * Check if Doc array ends with a dot
- */
-export function endsWithDot(parts: Doc[]): boolean {
-  const last = parts[parts.length - 1];
-  return typeof last === "string" && last.endsWith(".");
 }

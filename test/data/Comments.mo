@@ -188,6 +188,18 @@ package Comments
       y = g(x); // call
   end f;
 
+  model AfterOpener
+    Real x
+      annotation(/* inline */ Evaluate=true);
+    Real y
+      annotation(/* next to the parenthesis */
+        Evaluate=true,
+        Dialog(group="a"));
+  annotation(Icon(graphics={Line(/* next to the parenthesis */
+    points={{0,0},{1,1}},
+    color={0,0,0})}));
+  end AfterOpener;
+
   // last in package
 end Comments; // after end
 // End of file

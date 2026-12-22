@@ -48,4 +48,7 @@ final package KeptTokens
     external "C" y = cg(x)
       annotation(Library="g");
   end g;
+annotation(Dialog(enable=sum(x for x in y) > 0 "Description"),
+  Icon(graphics={Text({{0,0},{1,1}},
+    textString="Positional and named arguments")}));
 end KeptTokens;

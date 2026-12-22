@@ -100,8 +100,9 @@ export function printLanguageSpecification(
 }
 
 /**
- * Print external_function node
- * Handles: component_reference = IDENT(expression_list) or just IDENT(expression_list)
+ * Print external_function node (MLS 3.7 section A.2.2 Class Definition):
+ *   external-function-call :
+ *     [ component-reference "=" ] IDENT "(" [ expression-list ] ")"
  */
 export function printExternalFunction(
   path: AstPath<ASTNode>,
@@ -111,44 +112,16 @@ export function printExternalFunction(
   const node = path.getValue();
   const parts: Doc[] = [];
 
-  // Check if this has an assignment (output = func(...)) and/or empty parens
-  // by looking at the raw syntax node (anonymous tokens aren't in node.children)
-  const syntaxNode = node._syntaxNode;
-  let hasAssignment = false;
-  let hasEmptyParens = false;
-  if (syntaxNode) {
-    let foundOpenParen = false;
-    for (let i = 0; i < syntaxNode.childCount; i++) {
-      const child = syntaxNode.child(i);
-      if (child && child.type === "=") {
-        hasAssignment = true;
-      }
-      if (child && child.type === "(") {
-        foundOpenParen = true;
-      }
-      if (child && child.type === ")" && foundOpenParen) {
-        // Found () without expression_list in between
-        hasEmptyParens = !node.children.some(c => c.type === "expression_list");
-      }
-    }
-  }
-
-  // Build output: [component_reference =] IDENT(expression_list)
-  let foundFuncName = false;
+  const hasArguments = node.children.some((c) => c.type === "expression_list");
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-    if (child.type === "component_reference" && !foundFuncName) {
+    if (child.type === "component_reference") {
       // This is the output variable (before the =)
-      parts.push(path.call(print, "children", i));
-      if (hasAssignment) {
-        parts.push(" = ");
-      }
+      parts.push(path.call(print, "children", i), " = ");
     } else if (child.type === "IDENT") {
       // This is the function name
-      foundFuncName = true;
       parts.push(path.call(print, "children", i));
-      // Add empty parens if no expression_list follows
-      if (hasEmptyParens) {
+      if (!hasArguments) {
         parts.push("()");
       }
     } else if (child.type === "expression_list") {
@@ -157,9 +130,7 @@ export function printExternalFunction(
       for (let j = 0; j < child.children.length; j++) {
         args.push(path.call(print, "children", i, "children", j));
       }
-      if (args.length === 0) {
-        parts.push("()");
-      } else if (args.length === 1) {
+      if (args.length === 1) {
         parts.push(group(["(", args[0], ")"]));
       } else {
         // Closing paren attached to last arg

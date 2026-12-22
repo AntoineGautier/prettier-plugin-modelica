@@ -74,8 +74,8 @@ const printers: Record<string, Printer<ASTNode>> = {
     willPrintOwnComments: () => true,
     // Restrict Prettier's AST traversal (used by the embed preprocessing) to
     // actual child nodes. Without this, Prettier visits every enumerable
-    // property of every node — including `_syntaxNode`, which drags the
-    // traversal into the underlying tree-sitter tree and slows formatting ~40x.
+    // property of every node, including the links between nodes and comments
+    // (`syntaxPreviousNode`, `commentsAfter`).
     getVisitorKeys: () => ["children"],
   },
 };

@@ -5,11 +5,14 @@
  * Then checks that every .mo file in test/invalid, which has a syntax error,
  * fails to format with the error given on its first line
  * (`// Expected error: <message>`) and is left untouched.
+ *
+ * Finally checks that every syntax tree parsed along the way was freed.
  */
 
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
+import { Parser, Tree } from "web-tree-sitter";
 import { formatFile } from "../src/format-file.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +27,19 @@ function listModelicaFiles(dir: string): string[] {
 }
 
 let hadFailure = false;
+
+// Trees live in WASM memory and leak unless they are deleted
+let liveTrees = 0;
+const { parse } = Parser.prototype;
+Parser.prototype.parse = function (...args) {
+  liveTrees++;
+  return parse.apply(this, args);
+};
+const { delete: deleteTree } = Tree.prototype;
+Tree.prototype.delete = function () {
+  liveTrees--;
+  deleteTree.call(this);
+};
 
 for (const filename of listModelicaFiles(testDir)) {
   console.log(`Formatting: ${filename}`);
@@ -83,6 +99,11 @@ for (const filename of listModelicaFiles(invalidDir)) {
     }
     hadFailure = true;
   }
+}
+
+if (liveTrees !== 0) {
+  console.error(`✗ ${liveTrees} syntax trees were not freed`);
+  hadFailure = true;
 }
 
 process.exit(hadFailure ? 1 : 0);

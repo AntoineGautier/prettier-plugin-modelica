@@ -5,7 +5,7 @@
  * would need per-platform prebuilds.
  */
 
-import { Parser, Language, Node as TSNode } from "web-tree-sitter";
+import { Parser, Language, Node as TSNode, Tree } from "web-tree-sitter";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
@@ -104,8 +104,6 @@ export interface ASTNode {
   trailing?: boolean;
   printed?: boolean;
   placement?: "ownLine" | "endOfLine" | "remaining";
-  /** Raw tree-sitter Node for advanced use cases (e.g., accessing anonymous children) */
-  _syntaxNode?: TSNode;
 }
 
 /**
@@ -214,6 +212,21 @@ const INCLUDED_ANONYMOUS_TOKENS = new Set([
  */
 const INCLUDED_FIELD_TOKENS = new Set(["global", "unspecified", "wildcard"]);
 
+/**
+ * Node types whose anonymous tokens are all kept in the AST, because the
+ * named children alone do not tell what was written (MLS 3.7 appendix A):
+ *
+ * - class_prefixes consists of keywords only (section A.2.2 Class Definition,
+ *   class-prefixes).
+ * - In output_expression_list, every expression is optional: the commas give
+ *   the position of the omitted ones, as in `(, a, , b)` (section A.2.7
+ *   Expressions, output-expression-list).
+ */
+const NODES_WITH_ALL_TOKENS = new Set([
+  "class_prefixes",
+  "output_expression_list",
+]);
+
 /** Comment node types. Both are tree-sitter "extras": they can appear anywhere. */
 const COMMENT_TYPES = new Set(["comment", "BLOCK_COMMENT"]);
 
@@ -221,12 +234,35 @@ export function isCommentNode(node: { type: string }): boolean {
   return COMMENT_TYPES.has(node.type);
 }
 
+/** What convertNode collects while it walks the tree, in source order */
+interface Collected {
+  comments: ASTNode[];
+  /** ERROR and MISSING nodes, including tokens that are not in the AST */
+  errorNodes: TSNode[];
+  /**
+   * The `:=` tokens of modifications.
+   *
+   * MLS 3.7 section A.2.5 Modification only allows `=` in a modification:
+   *   modification : class-modification [ "=" modification-expression ]
+   *                | "=" modification-expression
+   * The tree-sitter grammar still accepts the `":=" modification-expression`
+   * alternative of earlier versions of the specification, so the rule is
+   * checked here.
+   */
+  assignmentsInModifications: TSNode[];
+}
+
 /**
  * Convert a tree-sitter Node to our ASTNode interface
  *
+ * The AST does not reference the tree-sitter tree, which is freed once the
+ * conversion is done (see parse): whatever the printers need has to be
+ * copied here.
+ *
  * Includes named children plus specific operator/keyword tokens needed by the printer.
  * Excludes punctuation like '.', ';', '[', ']', '(', ')' etc., except the
- * tokens of INCLUDED_FIELD_TOKENS, which carry semantics.
+ * tokens of INCLUDED_FIELD_TOKENS and NODES_WITH_ALL_TOKENS, which carry
+ * semantics.
  *
  * Comments are not kept as children: they are collected, in source order,
  * into `comments` and handed to Prettier through the root node, which
@@ -234,10 +270,15 @@ export function isCommentNode(node: { type: string }): boolean {
  */
 function convertNode(
   node: TSNode,
-  comments: ASTNode[],
+  collected: Collected,
   fieldName?: string,
 ): ASTNode {
+  const type = node.type;
+  const isMissing = node.isMissing;
   const children: ASTNode[] = [];
+  if (node.isError || isMissing) {
+    collected.errorNodes.push(node);
+  }
 
   // Include named children and specific anonymous tokens (operators, keywords)
   let previousSiblingType: string | undefined;
@@ -247,14 +288,14 @@ function convertNode(
     const child = node.child(i);
     if (child) {
       if (isCommentNode(child)) {
-        const comment = convertNode(child, comments);
-        comment.syntaxParentType = node.type;
+        const comment = convertNode(child, collected);
+        comment.syntaxParentType = type;
         comment.syntaxPreviousSiblingType = previousSiblingType;
         if (previousNamedChild) {
           comment.syntaxPreviousNode = previousNamedChild;
           (previousNamedChild.commentsAfter ??= []).push(comment);
         }
-        comments.push(comment);
+        collected.comments.push(comment);
         pendingComments.push(comment);
         continue;
       }
@@ -268,21 +309,27 @@ function convertNode(
       if (
         child.isNamed ||
         INCLUDED_ANONYMOUS_TOKENS.has(child.type) ||
+        NODES_WITH_ALL_TOKENS.has(type) ||
         (childFieldName !== undefined &&
           INCLUDED_FIELD_TOKENS.has(childFieldName))
       ) {
-        const convertedChild = convertNode(child, comments, childFieldName);
+        const convertedChild = convertNode(child, collected, childFieldName);
         children.push(convertedChild);
         if (child.isNamed) {
           previousNamedChild = convertedChild;
         }
+      } else if (child.isMissing) {
+        // e.g. a MISSING ";" or ")"
+        collected.errorNodes.push(child);
+      } else if (type === "modification" && child.type === ":=") {
+        collected.assignmentsInModifications.push(child);
       }
     }
   }
 
   const text = node.text;
   const converted: ASTNode = {
-    type: node.type,
+    type,
     text,
     range: {
       start: {
@@ -297,51 +344,15 @@ function convertNode(
     startIndex: node.startIndex,
     endIndex: node.endIndex,
     children,
-    isError: node.type === "ERROR",
-    isMissing: node.isMissing,
+    isError: type === "ERROR",
+    isMissing,
     isNamed: node.isNamed,
     fieldName,
-    _syntaxNode: node,
   };
   if (isCommentNode(node)) {
     converted.value = text;
   }
   return converted;
-}
-
-/**
- * Collect the ERROR and MISSING nodes of a syntax tree, in source order.
- *
- * Walks the tree-sitter tree rather than the converted AST: the latter drops
- * most anonymous tokens, so it would miss e.g. a MISSING ";" or ")".
- */
-function collectErrorNodes(node: TSNode, found: TSNode[] = []): TSNode[] {
-  if (node.isError || node.isMissing) {
-    found.push(node);
-  }
-  if (node.hasError) {
-    for (const child of node.children) {
-      collectErrorNodes(child, found);
-    }
-  }
-  return found;
-}
-
-/**
- * Collect the `:=` tokens of modifications, in source order.
- *
- * MLS 3.7 section A.2.5 Modification only allows `=` in a modification:
- *   modification : class-modification [ "=" modification-expression ]
- *                | "=" modification-expression
- * The tree-sitter grammar still accepts the `":=" modification-expression`
- * alternative of earlier versions of the specification, so the rule is
- * checked here.
- */
-function collectAssignmentsInModifications(node: TSNode): TSNode[] {
-  return node
-    .descendantsOfType("modification")
-    .flatMap((modification) => modification.children)
-    .filter((child) => child.type === ":=");
 }
 
 /** Shorten a source excerpt for an error message */
@@ -385,6 +396,44 @@ function describeErrorNode(node: TSNode): SyntaxErrorInfo {
   };
 }
 
+/** Convert a syntax tree to a result that does not reference it */
+function convertTree(tree: Tree): ParseResult {
+  const collected: Collected = {
+    comments: [],
+    errorNodes: [],
+    assignmentsInModifications: [],
+  };
+  const rootNode = convertNode(tree.rootNode, collected);
+  const { comments, errorNodes, assignmentsInModifications } = collected;
+  rootNode.comments = comments;
+
+  // The first error in source order, from either list
+  const errors: SyntaxErrorInfo[] = [];
+  if (errorNodes.length > 0) {
+    errors.push(describeErrorNode(errorNodes[0]));
+  }
+  if (assignmentsInModifications.length > 0) {
+    const { startIndex, startPosition } = assignmentsInModifications[0];
+    errors.push({
+      message: 'Syntax error near ":=", a modification uses "="',
+      line: startPosition.row + 1,
+      column: startPosition.column + 1,
+      startIndex,
+    });
+  }
+  errors.sort((a, b) => a.startIndex - b.startIndex);
+
+  return {
+    rootNode,
+    hasErrors: errors.length > 0,
+    errorCount:
+      errorNodes.filter((node) => node.isError).length +
+      assignmentsInModifications.length,
+    missingCount: errorNodes.filter((node) => node.isMissing).length,
+    firstError: errors[0],
+  };
+}
+
 /**
  * Parse Modelica source code using web-tree-sitter (WASM) bindings
  * @param sourceCode The Modelica source code to parse
@@ -401,45 +450,20 @@ export async function parse(
     throw new Error("Modelica parser produced no syntax tree");
   }
 
-  if (debug) {
-    console.log("[DEBUG] Tree root type:", tree.rootNode.type);
-    console.log("[DEBUG] Tree has errors:", tree.rootNode.hasError);
-    console.log(
-      "[DEBUG] S-expression:",
-      tree.rootNode.toString().substring(0, 500),
-    );
+  // The tree lives in WASM memory, out of reach of the garbage collector
+  try {
+    if (debug) {
+      console.log("[DEBUG] Tree root type:", tree.rootNode.type);
+      console.log("[DEBUG] Tree has errors:", tree.rootNode.hasError);
+      console.log(
+        "[DEBUG] S-expression:",
+        tree.rootNode.toString().substring(0, 500),
+      );
+    }
+    return convertTree(tree);
+  } finally {
+    tree.delete();
   }
-
-  const comments: ASTNode[] = [];
-  const rootNode = convertNode(tree.rootNode, comments);
-  rootNode.comments = comments;
-  const errorNodes = collectErrorNodes(tree.rootNode);
-  const assignments = collectAssignmentsInModifications(tree.rootNode);
-
-  // The first error in source order, from either list
-  const errors: SyntaxErrorInfo[] = [];
-  if (errorNodes.length > 0) {
-    errors.push(describeErrorNode(errorNodes[0]));
-  }
-  if (assignments.length > 0) {
-    const { startIndex, startPosition } = assignments[0];
-    errors.push({
-      message: 'Syntax error near ":=", a modification uses "="',
-      line: startPosition.row + 1,
-      column: startPosition.column + 1,
-      startIndex,
-    });
-  }
-  errors.sort((a, b) => a.startIndex - b.startIndex);
-
-  return {
-    rootNode,
-    hasErrors: errors.length > 0,
-    errorCount:
-      errorNodes.filter((node) => node.isError).length + assignments.length,
-    missingCount: errorNodes.filter((node) => node.isMissing).length,
-    firstError: errors[0],
-  };
 }
 
 /**
@@ -526,7 +550,9 @@ export async function isParserAvailable(): Promise<boolean> {
     const parser = await getParser();
     // Try to parse a simple Modelica snippet
     const tree = parser.parse("model Test end Test;");
-    return tree?.rootNode.type === "stored_definitions";
+    const isAvailable = tree?.rootNode.type === "stored_definitions";
+    tree?.delete();
+    return isAvailable;
   } catch {
     return false;
   }

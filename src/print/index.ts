@@ -3,13 +3,14 @@
  * Delegates to specialized handler modules based on node type
  */
 
-import type { AstPath, Doc, Printer } from "prettier";
+import type { AstPath, Doc, ParserOptions, Printer } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
   appendDanglingComments,
   breakAfterCommentedNode,
   printWithComments,
 } from "./comments.js";
+import { breakOverflowingGroups } from "./multiline-string.js";
 import { printChildrenWithSpaces, type PrintFn } from "./utils.js";
 
 // Import terminal handlers
@@ -320,14 +321,15 @@ export const printModelica: Printer<ASTNode>["print"] = (
   // Comments attached to the node (see comments.ts). Handlers that have a
   // place for dangling comments print them; the rest are appended here.
   const doc = appendDanglingComments(path, printNode(path, options, print));
-  return breakAfterCommentedNode(
+  const { originalText, printWidth } = options as ParserOptions<ASTNode>;
+  const printed = breakAfterCommentedNode(
     node,
-    printWithComments(
-      path,
-      doc,
-      (options as { originalText: string }).originalText,
-    ),
+    printWithComments(path, doc, originalText),
   );
+  if (path.parent === null) {
+    breakOverflowingGroups(printed, printWidth);
+  }
+  return printed;
 };
 
 function printNode(

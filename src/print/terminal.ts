@@ -6,6 +6,7 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
+import { formatString } from "./multiline-string.js";
 import type { PrintFn } from "./utils.js";
 
 /**
@@ -55,5 +56,5 @@ export function printString(
   _print: PrintFn,
 ): Doc {
   const node = path.getValue();
-  return node.text ?? "";
+  return formatString(node.text ?? "");
 }

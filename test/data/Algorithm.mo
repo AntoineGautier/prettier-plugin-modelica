@@ -90,8 +90,7 @@ initial equation
     dpValve_nominal = (m_flow_nominal / Kv_SI) ^ 2;
   else
     assert(
-      CvData == Buildings.Fluid.Types.CvTypes.Av,
-      "Invalid value for CvData.
+      CvData == Buildings.Fluid.Types.CvTypes.Av, "Invalid value for CvData.
   Obtained CvData = " + String(CvData) + ".");
     Kv_SI = Av * sqrt(rhoStd);
     Kv = Kv_SI / (rhoStd / 3600 / sqrt(1E5));

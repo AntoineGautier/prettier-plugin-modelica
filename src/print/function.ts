@@ -220,25 +220,21 @@ export function printFunctionCallArgs(
   // 2. Break after '(', args inline: func(\n  a, b, c) - outer breaks, inner doesn't
   // 3. Each arg on own line: func(\n  a,\n  b,\n  c) - both outer and inner break
   //
-  // Nested ifBreak structure (like Prettier JS):
-  // - Outer ifBreak: decides whether function call breaks at all
-  // - Inner ifBreak: if outer broke, decides whether args inline or separate lines
+  // Nested groups (like Prettier JS):
+  // - Outer group: decides whether function call breaks at all
+  // - Inner group: if outer broke, decides whether args inline or separate lines
   return group([
     "(",
     compensateSkew(indent([
       ifBreak(
-        // When outer breaks - line and inner ifBreak for args
+        // When outer breaks - line and inner group for args
         [
           line,
-          group(
-            ifBreak(
-              join([",", line], allArgs),  // inner breaks: each arg on line
-              join(", ", allArgs)           // inner doesn't break: args inline
-            )
-          )
+          // Each arg on its own line if this group breaks, else args inline
+          group(join([",", line], allArgs))
         ],
         // When outer doesn't break - softline and inline args
-        [softline, join(", ", allArgs)]
+        [softline, join([",", line], allArgs)]
       )
     ])),
     ")"

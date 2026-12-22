@@ -109,6 +109,18 @@ export interface ASTNode {
 }
 
 /**
+ * A syntax error: an ERROR node (unexpected text) or a MISSING node (a token
+ * tree-sitter inserted to recover), located in the source text
+ */
+export interface SyntaxErrorInfo {
+  message: string;
+  /** 1-based line and column, as Prettier expects in an error's `loc` */
+  line: number;
+  column: number;
+  startIndex: number;
+}
+
+/**
  * Parse result
  */
 export interface ParseResult {
@@ -116,6 +128,8 @@ export interface ParseResult {
   hasErrors: boolean;
   errorCount: number;
   missingCount: number;
+  /** The first syntax error in source order, if any */
+  firstError?: SyntaxErrorInfo;
 }
 
 /**
@@ -284,25 +298,62 @@ function convertNode(
 }
 
 /**
- * Count error and missing nodes in AST
+ * Collect the ERROR and MISSING nodes of a syntax tree, in source order.
+ *
+ * Walks the tree-sitter tree rather than the converted AST: the latter drops
+ * most anonymous tokens, so it would miss e.g. a MISSING ";" or ")".
  */
-function countErrors(node: ASTNode): {
-  errorCount: number;
-  missingCount: number;
-} {
-  let errorCount = 0;
-  let missingCount = 0;
-
-  function traverse(n: ASTNode) {
-    if (n.isError) errorCount++;
-    if (n.isMissing) missingCount++;
-    for (const child of n.children) {
-      traverse(child);
+function collectErrorNodes(node: TSNode, found: TSNode[] = []): TSNode[] {
+  if (node.isError || node.isMissing) {
+    found.push(node);
+  }
+  if (node.hasError) {
+    for (const child of node.children) {
+      collectErrorNodes(child, found);
     }
   }
+  return found;
+}
 
-  traverse(node);
-  return { errorCount, missingCount };
+/** Shorten a source excerpt for an error message */
+function excerpt(text: string): string {
+  const firstLine = text.split(/\r?\n/, 1)[0].trim();
+  return firstLine.length > 30 ? `${firstLine.slice(0, 30)}…` : firstLine;
+}
+
+/** Describe a syntax error node and locate it in the source text */
+function describeErrorNode(node: TSNode): SyntaxErrorInfo {
+  let message: string;
+  let start = { index: node.startIndex, position: node.startPosition };
+  if (node.isMissing) {
+    message = node.isNamed ? `Missing ${node.type}` : `Missing "${node.type}"`;
+    // A MISSING node sits in front of the next token, possibly lines below:
+    // point right after the preceding code (not after a comment) instead
+    let previous = node.previousSibling;
+    while (previous && isCommentNode(previous)) {
+      previous = previous.previousSibling;
+    }
+    if (previous) {
+      start = { index: previous.endIndex, position: previous.endPosition };
+    }
+  } else {
+    // An ERROR node can span many lines and include valid code (e.g. a whole
+    // class missing its `end`): quote only its first token
+    let token: TSNode = node;
+    while (token.childCount > 0) {
+      const child = token.children.find((c) => c.endIndex > c.startIndex);
+      if (!child) break;
+      token = child;
+    }
+    const text = excerpt(token.text);
+    message = text ? `Syntax error near "${text}"` : "Syntax error";
+  }
+  return {
+    message,
+    line: start.position.row + 1,
+    column: start.position.column + 1,
+    startIndex: start.index,
+  };
 }
 
 /**
@@ -333,13 +384,17 @@ export async function parse(
   const comments: ASTNode[] = [];
   const rootNode = convertNode(tree.rootNode, comments);
   rootNode.comments = comments;
-  const { errorCount, missingCount } = countErrors(rootNode);
+  const errorNodes = collectErrorNodes(tree.rootNode);
 
   return {
     rootNode,
-    hasErrors: errorCount > 0 || missingCount > 0,
-    errorCount,
-    missingCount,
+    hasErrors: errorNodes.length > 0,
+    errorCount: errorNodes.filter((node) => node.isError).length,
+    missingCount: errorNodes.filter((node) => node.isMissing).length,
+    firstError:
+      errorNodes.length > 0
+        ? describeErrorNode(errorNodes[0])
+        : undefined,
   };
 }
 

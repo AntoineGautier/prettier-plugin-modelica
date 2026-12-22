@@ -306,26 +306,26 @@ export function formatBlockComment(text: string): Doc {
 // ===========================================
 
 /**
- * Check if we're inside an annotation clause by walking up the path
+ * Check if we're inside an annotation clause
  */
 export function isInsideAnnotation(path: AstPath<ASTNode>): boolean {
-  let depth = 0;
-  try {
-    while (true) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-      if (node.type === "annotation_clause") return true;
-      depth++;
-      if (depth > 50) break;
-    }
-  } catch {
-    // path.getParentNode can throw if we go too far
-  }
-  return false;
+  return path.ancestors.some((node) => node.type === "annotation_clause");
+}
+
+/**
+ * The ancestors of the current node up to the innermost annotation clause that
+ * contains it, nearest first. Empty outside an annotation.
+ */
+function ancestorsInAnnotation(path: AstPath<ASTNode>): ASTNode[] {
+  const { ancestors } = path;
+  const end = ancestors.findIndex((node) => node.type === "annotation_clause");
+  return ancestors.slice(0, Math.max(end, 0));
 }
 
 /** Name of the element modified by an element_modification, as written */
-function elementModificationName(node: ASTNode | null): string | null {
+function elementModificationName(
+  node: ASTNode | null | undefined,
+): string | null {
   if (node?.type !== "element_modification") return null;
   return node.children.find((c) => c.type === "name")?.text ?? null;
 }
@@ -378,40 +378,18 @@ export function isDocumentationHTML(path: AstPath<ASTNode>): boolean {
  * Check if we're inside a named_element (class/function definition within element_list)
  */
 export function isInsideNamedElement(path: AstPath<ASTNode>): boolean {
-  let depth = 0;
-  try {
-    while (true) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-      if (node.type === "named_element") return true;
-      if (node.type === "stored_definition") return false;
-      depth++;
-      if (depth > 50) break;
-    }
-  } catch {
-    // path.getParentNode can throw if we go too far
-  }
-  return false;
+  return path.ancestors.some((node) => node.type === "named_element");
 }
 
 /**
  * Check if we're inside a class_modification (e.g., redeclare inside parentheses).
  */
 export function isInsideClassModification(path: AstPath<ASTNode>): boolean {
-  let depth = 0;
-  try {
-    while (true) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-      if (node.type === "class_modification") return true;
-      if (node.type === "named_element") return false;
-      depth++;
-      if (depth > 50) break;
-    }
-  } catch {
-    // path.getParentNode can throw if we go too far
-  }
-  return false;
+  const nearest = path.ancestors.find(
+    (node) =>
+      node.type === "class_modification" || node.type === "named_element",
+  );
+  return nearest?.type === "class_modification";
 }
 
 /**
@@ -447,26 +425,25 @@ export function isGraphicalPrimitive(node: ASTNode): boolean {
 }
 
 /**
- * Check if this is a graphics array (graphics={...})
+ * Check if the array_constructor or array_arguments node at `path` is the list
+ * of graphical primitives of an annotation, `graphics={...}` (MLS 3.7 section
+ * 18.9.1.1 "Coordinate Systems": `GraphicItem[:] graphics`).
+ *
+ * Arrays further inside that list are not: they are attributes of a primitive
+ * (e.g. `points`), so they have a function call or another array in between.
  */
 export function isGraphicsArray(path: AstPath<ASTNode>): boolean {
-  try {
-    for (let depth = 0; depth < 10; depth++) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-
-      if (node.type === "element_modification") {
-        const nameChild = node.children.find((c) => c.type === "name");
-        if (nameChild?.text === "graphics") return true;
-        break;
-      }
-
-      if (node.type === "annotation_clause") break;
-    }
-  } catch {
-    // Ignore
+  const ancestors = ancestorsInAnnotation(path);
+  if (path.node.type === "array_arguments") {
+    ancestors.shift(); // the array_constructor of the same array
   }
-  return false;
+  const nearest = ancestors.find(
+    (node) =>
+      node.type === "element_modification" ||
+      node.type === "function_application" ||
+      node.type === "array_constructor",
+  );
+  return elementModificationName(nearest) === "graphics";
 }
 
 /**
@@ -485,25 +462,13 @@ export function isChoicesLevel(path: AstPath<ASTNode>): boolean {
 }
 
 /**
- * Check if this is inside a choices annotation
+ * Check if this is inside a choices annotation (MLS 3.7 section 7.3.4
+ * "Annotations for Redeclaration and Modification")
  */
 export function isInsideChoicesAnnotation(path: AstPath<ASTNode>): boolean {
-  try {
-    let depth = 0;
-    while (depth < 20) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-      if (node.type === "element_modification") {
-        const nameChild = node.children.find((c) => c.type === "name");
-        if (nameChild?.text === "choices") return true;
-      }
-      if (node.type === "annotation_clause") break;
-      depth++;
-    }
-  } catch {
-    // Ignore
-  }
-  return false;
+  return ancestorsInAnnotation(path).some(
+    (node) => elementModificationName(node) === "choices",
+  );
 }
 
 /**
@@ -570,21 +535,7 @@ export function getAnnotationElementName(node: ASTNode): string | null {
  * Check if we're inside a graphical primitive (Rectangle, Line, etc.)
  */
 export function isInsideGraphicalPrimitive(path: AstPath<ASTNode>): boolean {
-  try {
-    let depth = 0;
-    while (depth < 20) {
-      const node = path.getParentNode(depth);
-      if (!node) break;
-      if (node.type === "function_application" && isGraphicalPrimitive(node)) {
-        return true;
-      }
-      if (node.type === "annotation_clause") break;
-      depth++;
-    }
-  } catch {
-    // Ignore
-  }
-  return false;
+  return ancestorsInAnnotation(path).some(isGraphicalPrimitive);
 }
 
 // ===========================================

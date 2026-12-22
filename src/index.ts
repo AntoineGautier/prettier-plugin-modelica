@@ -12,6 +12,12 @@ import type {
 } from "prettier";
 import { parse as parseModelica, ASTNode } from "./parser.js";
 import {
+  canAttachComment,
+  handleComments,
+  isBlockComment,
+  printComment,
+} from "./print/comments.js";
+import {
   printModelica,
   embedHTML,
   usePrettierHTMLFormatter,
@@ -37,12 +43,10 @@ const parsers: Record<string, Parser> = {
     },
     astFormat: "modelica-ast",
     locStart(node: ASTNode): number {
-      // Calculate byte offset from row/column
-      // This is an approximation - proper implementation would track offsets during parsing
-      return node.range.start.row * 1000 + node.range.start.column;
+      return node.startIndex;
     },
     locEnd(node: ASTNode): number {
-      return node.range.end.row * 1000 + node.range.end.column;
+      return node.endIndex;
     },
   },
 };
@@ -52,6 +56,13 @@ const printers: Record<string, Printer<ASTNode>> = {
   "modelica-ast": {
     print: printModelica,
     embed: embedHTML,
+    // Comments are attached by Prettier and printed by the print function
+    // itself (see print/comments.ts)
+    printComment,
+    canAttachComment,
+    isBlockComment,
+    handleComments,
+    willPrintOwnComments: () => true,
     // Restrict Prettier's AST traversal (used by the embed preprocessing) to
     // actual child nodes. Without this, Prettier visits every enumerable
     // property of every node — including `_syntaxNode`, which drags the

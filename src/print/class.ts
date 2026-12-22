@@ -5,6 +5,7 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
+import { printDanglingComments } from "./comments.js";
 import {
   group,
   indent,
@@ -17,7 +18,6 @@ import {
   formatTrailingDescription,
   isInsideClassModification,
   isInsideChoicesAnnotation,
-  isClassDefinitionElement,
   printChildrenWithSpaces,
   type PrintFn,
 } from "./utils.js";
@@ -118,7 +118,19 @@ export function printClassPrefixes(
   _print: PrintFn,
 ): Doc {
   const node = path.getValue();
-  return node.text ?? "";
+  // The node only consists of keywords. Rebuild it from them instead of
+  // copying its text, which also spans the comments written in between.
+  const keywords: string[] = [];
+  const syntaxNode = node._syntaxNode;
+  if (syntaxNode) {
+    for (let i = 0; i < syntaxNode.childCount; i++) {
+      const child = syntaxNode.child(i);
+      if (child && !child.isNamed) {
+        keywords.push(child.type);
+      }
+    }
+  }
+  return keywords.length > 0 ? keywords.join(" ") : (node.text ?? "");
 }
 
 /**
@@ -133,55 +145,8 @@ export function printLongClassSpecifier(
   const parts: Doc[] = [];
   let className = "";
 
-  const elementListEndsWithClassDef = (n: ASTNode): boolean => {
-    if (
-      n.type !== "element_list" &&
-      n.type !== "public_element_list" &&
-      n.type !== "protected_element_list"
-    ) {
-      return false;
-    }
-    const lastChild = n.children[n.children.length - 1];
-    return lastChild ? isClassDefinitionElement(lastChild) : false;
-  };
-
-  const findCommentBlockStart = (targetIndex: number): number => {
-    let firstCommentIndex = -1;
-    for (let j = targetIndex - 1; j >= 0; j--) {
-      const c = node.children[j];
-      if (c.type === "comment" || c.type === "BLOCK_COMMENT") {
-        firstCommentIndex = j;
-      } else {
-        break;
-      }
-    }
-    return firstCommentIndex;
-  };
-
-  const blankLineBeforeComment = new Set<number>();
-
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-    if (
-      child.type === "public_element_list" ||
-      child.type === "protected_element_list"
-    ) {
-      const commentBlockStart = findCommentBlockStart(i);
-      if (commentBlockStart >= 0) {
-        const beforeComment =
-          commentBlockStart > 0
-            ? node.children[commentBlockStart - 1]
-            : null;
-        if (beforeComment && elementListEndsWithClassDef(beforeComment)) {
-          blankLineBeforeComment.add(commentBlockStart);
-        }
-      }
-    }
-  }
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    const prevChild = i > 0 ? node.children[i - 1] : null;
 
     if (child.type === "IDENT" && !className) {
       className = child.text ?? "";
@@ -222,21 +187,13 @@ export function printLongClassSpecifier(
           ]),
         );
       }
-    } else if (child.type === "comment" || child.type === "BLOCK_COMMENT") {
-      if (blankLineBeforeComment.has(i)) {
-        parts.push(
-          hardline,
-          indent([hardline, path.call(print, "children", i)]),
-        );
-      } else if (prevChild && elementListEndsWithClassDef(prevChild)) {
-        parts.push(
-          hardline,
-          indent([hardline, path.call(print, "children", i)]),
-        );
-      } else {
-        parts.push(indent([line, path.call(print, "children", i)]));
-      }
     }
+  }
+
+  // Comments of a class that has no element to carry them
+  const dangling = printDanglingComments(path);
+  if (dangling.length > 0) {
+    parts.push(indent([hardline, dangling]));
   }
 
   parts.push(hardline, "end ", className, ";");
@@ -346,9 +303,6 @@ export function printExtendsClassSpecifier(
       parts.push(hardline, path.call(print, "children", i));
     } else if (child.type === "equation_section") {
       parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "comment" || child.type === "BLOCK_COMMENT") {
-      // Inline comment after algorithm/equation section - append on same line
-      parts.push(" ", path.call(print, "children", i));
     } else if (child.type === "annotation_clause") {
       parts.push(hardline, path.call(print, "children", i));
       hasAnnotation = true;

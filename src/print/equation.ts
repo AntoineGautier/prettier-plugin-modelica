@@ -6,17 +6,23 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
+  printBodyList,
+  printClauseList,
+  printElseIfBlockClause,
+  printElseWhenBlockClause,
+  printIfBlock,
+  printLoopBlock,
+  printSection,
+  printWhenBlock,
+} from "./block.js";
+import {
   group,
   indent,
-  line,
   hardline,
   join,
   formatTrailingDescription,
-  isComment,
-  onSameLine,
   printAtPosition,
   printChildren,
-  printListWithInlineComments,
   type PrintFn,
 } from "./utils.js";
 
@@ -28,25 +34,7 @@ export function printEquationSection(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  const isInitial = (node.text ?? "").trimStart().startsWith("initial");
-  const content: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "equation_list") {
-      content.push(path.call(print, "children", i));
-    } else if (child.type === "comment" || child.type === "BLOCK_COMMENT") {
-      content.push(path.call(print, "children", i));
-    }
-  }
-
-  parts.push(isInitial ? "initial equation" : "equation");
-  if (content.length > 0) {
-    parts.push(indent([line, join(hardline, content)]));
-  }
-  return parts;
+  return printSection(path, print, "equation");
 }
 
 /**
@@ -57,7 +45,7 @@ export function printEquationList(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return printListWithInlineComments(path, print);
+  return printBodyList(path, print);
 }
 
 /**
@@ -99,8 +87,6 @@ export function printSimpleEquation(
         result.push(
           formatTrailingDescription(path.call(print, "children", i)),
         );
-      } else if (child.type === "comment") {
-        result.push(" ", path.call(print, "children", i));
       }
     }
     result.push(";");
@@ -116,8 +102,6 @@ export function printSimpleEquation(
       parts.push(
         formatTrailingDescription(path.call(print, "children", i)),
       );
-    } else if (child.type === "comment") {
-      parts.push(" ", path.call(print, "children", i));
     }
   }
   parts.push(";");
@@ -173,32 +157,7 @@ export function printForEquation(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["for "];
-  const body: Doc[] = [];
-  let forIndicesNode: ASTNode | null = null;
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "for_indices") {
-      forIndicesNode = child;
-      parts.push(path.call(print, "children", i), " loop");
-    } else if (child.type === "equation_list") {
-      body.push(path.call(print, "children", i));
-    } else if (isComment(child)) {
-      if (forIndicesNode && onSameLine(forIndicesNode, child)) {
-        // Comment on same line as 'loop' stays inline
-        parts.push(" ", path.call(print, "children", i));
-      } else {
-        // Comments on different line go into the body
-        body.push(path.call(print, "children", i));
-      }
-    }
-  }
-
-  parts.push(indent([line, join(hardline, body)]));
-  parts.push(hardline, "end for;");
-  return group(parts);
+  return printLoopBlock(path, print, "for");
 }
 
 /**
@@ -246,52 +205,7 @@ export function printIfEquation(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-
-    const maybeTrailingComment = (): Doc[] => {
-      if (i + 1 < node.children.length) {
-        const nextChild = node.children[i + 1];
-        if (isComment(nextChild) && onSameLine(child, nextChild)) {
-          i++;
-          return [" ", path.call(print, "children", i)];
-        }
-      }
-      return [];
-    };
-
-    if (child.type === "expression") {
-      const condExpr = path.call(print, "children", i);
-      if (
-        i + 1 < node.children.length &&
-        node.children[i + 1].type === "then"
-      ) {
-        i++;
-        const thenComment = maybeTrailingComment();
-        parts.push(group(["if ", condExpr, line, "then", ...thenComment]));
-      } else {
-        parts.push(group(["if ", condExpr, line, "then"]));
-      }
-    } else if (child.type === "then") {
-      // 'then' already consumed with expression above
-    } else if (child.type === "else") {
-      parts.push(hardline, "else", ...maybeTrailingComment());
-    } else if (isComment(child)) {
-      parts.push(" ", path.call(print, "children", i));
-    } else if (child.type === "equation_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "else_if_equation_clause_list") {
-      parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "else_clause") {
-      parts.push(hardline, path.call(print, "children", i));
-    }
-  }
-
-  parts.push(hardline, "end if;");
-  return group(parts);
+  return printIfBlock(path, print);
 }
 
 /**
@@ -302,7 +216,7 @@ export function printElseIfEquationClauseList(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return join(hardline, path.map(print, "children"));
+  return printClauseList(path, print);
 }
 
 /**
@@ -313,52 +227,7 @@ export function printElseIfEquationClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-
-    const maybeTrailingComment = (): Doc[] => {
-      if (i + 1 < node.children.length) {
-        const nextChild = node.children[i + 1];
-        if (isComment(nextChild) && onSameLine(child, nextChild)) {
-          i++;
-          return [" ", path.call(print, "children", i)];
-        }
-      }
-      return [];
-    };
-
-    if (child.type === "expression") {
-      const condExpr = path.call(print, "children", i);
-      if (
-        i + 1 < node.children.length &&
-        node.children[i + 1].type === "then"
-      ) {
-        i++;
-        const thenComment = maybeTrailingComment();
-        parts.push(
-          group([
-            "elseif ",
-            condExpr,
-            line,
-            "then",
-            ...thenComment,
-          ]),
-        );
-      } else {
-        parts.push(group(["elseif ", condExpr, line, "then"]));
-      }
-    } else if (child.type === "then") {
-      // 'then' already consumed
-    } else if (isComment(child)) {
-      parts.push(" ", path.call(print, "children", i));
-    } else if (child.type === "equation_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    }
-  }
-  return parts;
+  return printElseIfBlockClause(path, print);
 }
 
 /**
@@ -369,51 +238,7 @@ export function printWhenEquation(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  const body: Doc[] = [];
-  let seenCondition = false;
-  let thenNode: ASTNode | null = null;
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-
-    if (child.type === "expression") {
-      if (!seenCondition) {
-        parts.push("when ", path.call(print, "children", i));
-        seenCondition = true;
-      } else {
-        parts.push(path.call(print, "children", i));
-      }
-    } else if (child.type === "then") {
-      parts.push(" then");
-      thenNode = child;
-    } else if (isComment(child)) {
-      if (thenNode && onSameLine(thenNode, child)) {
-        // Comment on same line as 'then' stays inline
-        parts.push(" ", path.call(print, "children", i));
-      } else if (thenNode) {
-        // Comments after 'then' on different line go into the body
-        body.push(path.call(print, "children", i));
-      } else {
-        parts.push(" ", path.call(print, "children", i));
-      }
-    } else if (child.type === "equation_list") {
-      body.push(path.call(print, "children", i));
-    } else if (child.type === "else_when_equation_clause_list") {
-      if (body.length > 0) {
-        parts.push(indent([line, join(hardline, body)]));
-      }
-      parts.push(hardline, path.call(print, "children", i));
-      return group([...parts, hardline, "end when;"]);
-    }
-  }
-
-  if (body.length > 0) {
-    parts.push(indent([line, join(hardline, body)]));
-  }
-  parts.push(hardline, "end when;");
-  return group(parts);
+  return printWhenBlock(path, print);
 }
 
 /**
@@ -424,7 +249,7 @@ export function printElseWhenEquationClauseList(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return join(hardline, path.map(print, "children"));
+  return printClauseList(path, print);
 }
 
 /**
@@ -435,40 +260,7 @@ export function printElseWhenEquationClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  let seenCondition = false;
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-
-    const maybeTrailingComment = (): Doc[] => {
-      if (i + 1 < node.children.length) {
-        const nextChild = node.children[i + 1];
-        if (isComment(nextChild) && onSameLine(child, nextChild)) {
-          i++;
-          return [" ", path.call(print, "children", i)];
-        }
-      }
-      return [];
-    };
-
-    if (child.type === "expression") {
-      if (!seenCondition) {
-        parts.push("elsewhen ", path.call(print, "children", i));
-        seenCondition = true;
-      } else {
-        parts.push(path.call(print, "children", i));
-      }
-    } else if (child.type === "then") {
-      parts.push(" then", ...maybeTrailingComment());
-    } else if (isComment(child)) {
-      parts.push(" ", path.call(print, "children", i));
-    } else if (child.type === "equation_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    }
-  }
-  return parts;
+  return printElseWhenBlockClause(path, print);
 }
 
 /**

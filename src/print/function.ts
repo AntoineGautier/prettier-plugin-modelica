@@ -6,6 +6,11 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
+  hasLeadingOwnLineComment,
+  hasTrailingLineComment,
+  printListBelowOpener,
+} from "./comments.js";
+import {
   group,
   indent,
   line,
@@ -92,6 +97,10 @@ export function printFunctionCallArgs(
           );
         }
         if (individualArgs.length === 0) return "()";
+        if (hasLeadingOwnLineComment(argsChild.children[0])) {
+          // The first argument cannot stay next to the parenthesis
+          return printListBelowOpener("(", individualArgs, ")");
+        }
         if (individualArgs.length === 1)
           return ["(", individualArgs[0], ")"];
         return [
@@ -269,7 +278,11 @@ export function printFunctionArguments(
     const fillItems: Doc[] = [];
     for (let i = 0; i < args.length; i++) {
       if (i > 0) {
-        fillItems.push([",", line]);
+        // A `//` comment after the previous argument ends the line
+        fillItems.push([
+          ",",
+          hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
+        ]);
       }
       fillItems.push(args[i]);
     }
@@ -319,7 +332,11 @@ export function printNamedArguments(
     const fillItems: Doc[] = [];
     for (let i = 0; i < args.length; i++) {
       if (i > 0) {
-        fillItems.push([",", line]);
+        // A `//` comment after the previous argument ends the line
+        fillItems.push([
+          ",",
+          hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
+        ]);
       }
       fillItems.push(args[i]);
     }

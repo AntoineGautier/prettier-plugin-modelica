@@ -5,6 +5,7 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
+import { hasTrailingLineComment } from "./comments.js";
 import {
   group,
   indent,
@@ -126,6 +127,17 @@ export function printIfExpression(
   ];
   const n = clauses.length;
 
+  // A `//` comment after the condition or after a clause ends its line, so
+  // the next clause cannot be packed behind it: one clause per line.
+  if (children.slice(0, -1).some((child) => hasTrailingLineComment(child))) {
+    const broken = [hardline, join(hardline, clauses)];
+    return [
+      "if ",
+      ...conditionParts,
+      position === "line-start" ? broken : indent(broken),
+    ];
+  }
+
   // tails[i] lays out clauses[i..] starting at a line start
   const tails: Doc[] = new Array(n);
   tails[n - 1] = clauses[n - 1];
@@ -225,7 +237,6 @@ function findBinaryParts(
   opIdx: number;
   rightIdx: number;
   operator: string;
-  commentIndices: number[];
 } | null {
   if (!n.children || n.children.length < 3) return null;
   const operatorTypes = new Set([
@@ -257,32 +268,16 @@ function findBinaryParts(
     }
   }
   if (opIdx === -1) return null;
-  let leftIdx = -1;
-  const commentIndices: number[] = [];
-  for (let i = 0; i < opIdx; i++) {
-    const child = n.children[i];
-    if (child.type === "comment" || child.type === "BLOCK_COMMENT") {
-      commentIndices.push(i);
-    } else if (leftIdx === -1) {
-      leftIdx = i;
-    }
-  }
-  let rightIdx = -1;
-  for (let i = opIdx + 1; i < n.children.length; i++) {
-    const child = n.children[i];
-    if (child.type === "comment" || child.type === "BLOCK_COMMENT") {
-      commentIndices.push(i);
-    } else if (rightIdx === -1) {
-      rightIdx = i;
-    }
-  }
-  if (leftIdx === -1 || rightIdx === -1) return null;
+  // Comments are not children (see comments.ts), so the operands are the
+  // only nodes around the operator.
+  const leftIdx = opIdx - 1;
+  const rightIdx = opIdx + 1;
+  if (leftIdx < 0 || rightIdx >= n.children.length) return null;
   return {
     leftIdx,
     opIdx,
     rightIdx,
     operator: n.children[opIdx].text ?? n.children[opIdx].type,
-    commentIndices,
   };
 }
 
@@ -298,119 +293,63 @@ export function printBinaryExpression(
   const parts = findBinaryParts(node);
 
   if (parts) {
-    const { leftIdx, rightIdx, operator, commentIndices } = parts;
+    const { leftIdx, rightIdx, operator } = parts;
 
     // Logical operators (and/or) - flatten SAME operator only
     if (operator === "and" || operator === "or") {
-      const operands: { doc: Doc; trailingComments: Doc[] }[] = [];
+      const operands: Doc[] = [];
       const ops: string[] = [];
+
+      const isSameOperator = (n: ASTNode): boolean =>
+        n.type === "binary_expression" &&
+        findBinaryParts(n)?.operator === operator;
+
+      // Flatten both operands of a same-operator binary_expression
+      const descend = (binaryPath: AstPath<ASTNode>): void => {
+        const innerParts = findBinaryParts(binaryPath.getValue());
+        if (!innerParts) return;
+        binaryPath.call(flattenLogical, "children", innerParts.leftIdx);
+        ops.push(innerParts.operator);
+        binaryPath.call(flattenLogical, "children", innerParts.rightIdx);
+      };
 
       const flattenLogical = (p: AstPath<ASTNode>): void => {
         const n = p.getValue();
 
-        if (n.type === "binary_expression") {
-          const innerParts = findBinaryParts(n);
-          if (innerParts && innerParts.operator === operator) {
-            p.call(
-              (leftPath) => flattenLogical(leftPath),
-              "children",
-              innerParts.leftIdx,
-            );
-            if (
-              innerParts.commentIndices.length > 0 &&
-              operands.length > 0
-            ) {
-              const lastOp = operands[operands.length - 1];
-              for (const ci of innerParts.commentIndices) {
-                lastOp.trailingComments.push(p.call(print, "children", ci));
-              }
-            }
-            ops.push(innerParts.operator);
-            p.call(
-              (rightPath) => flattenLogical(rightPath),
-              "children",
-              innerParts.rightIdx,
-            );
-            return;
-          }
+        // Same-operator operands are reached either directly or through a
+        // simple_expression wrapper.
+        if (isSameOperator(n)) {
+          descend(p);
+          return;
         }
-        if (n.type === "simple_expression" && n.children?.length === 1) {
-          const child = n.children[0];
-          if (child.type === "binary_expression") {
-            const innerParts = findBinaryParts(child);
-            if (innerParts && innerParts.operator === operator) {
-              p.call(
-                (innerPath) => {
-                  innerPath.call(
-                    (leftPath) => flattenLogical(leftPath),
-                    "children",
-                    innerParts.leftIdx,
-                  );
-                  if (
-                    innerParts.commentIndices.length > 0 &&
-                    operands.length > 0
-                  ) {
-                    const lastOp = operands[operands.length - 1];
-                    for (const ci of innerParts.commentIndices) {
-                      lastOp.trailingComments.push(
-                        innerPath.call(print, "children", ci),
-                      );
-                    }
-                  }
-                  ops.push(innerParts.operator);
-                  innerPath.call(
-                    (rightPath) => flattenLogical(rightPath),
-                    "children",
-                    innerParts.rightIdx,
-                  );
-                },
-                "children",
-                0,
-              );
-              return;
-            }
-          }
+        if (
+          n.type === "simple_expression" &&
+          n.children?.length === 1 &&
+          isSameOperator(n.children[0])
+        ) {
+          p.call(descend, "children", 0);
+          return;
         }
         // Operands after the first are glued after their operator once the
         // chain breaks (`and <operand>`), i.e. they print mid-line.
-        const doc =
+        operands.push(
           operands.length === 0
             ? print(p)
-            : printAtPosition("mid-line", () => print(p));
-        operands.push({ doc, trailingComments: [] });
+            : printAtPosition("mid-line", () => print(p)),
+        );
       };
 
       flattenLogical(path);
 
       if (ops.length === 0) {
-        const op = operands[0];
-        if (op.trailingComments.length > 0) {
-          return [op.doc, hardline, join(hardline, op.trailingComments)];
-        }
-        return op.doc;
+        return operands[0];
       }
-
-      const formatOperand = (op: {
-        doc: Doc;
-        trailingComments: Doc[];
-      }): Doc => {
-        if (op.trailingComments.length === 0) return op.doc;
-        return [op.doc, hardline, join(hardline, op.trailingComments)];
-      };
 
       const continuationParts: Doc[] = [];
       for (let i = 0; i < ops.length; i++) {
-        continuationParts.push(
-          line,
-          ops[i],
-          " ",
-          formatOperand(operands[i + 1]),
-        );
+        continuationParts.push(line, ops[i], " ", operands[i + 1]);
       }
-      return group([
-        formatOperand(operands[0]),
-        indent(continuationParts),
-      ]);
+      return group([operands[0], indent(continuationParts)]);
     }
 
     // Arithmetic operators
@@ -424,6 +363,9 @@ export function printBinaryExpression(
     if (arithmeticOperators.includes(operator)) {
       const operands: Doc[] = [];
       const operandNodes: ASTNode[] = [];
+      // True if a `//` comment follows the operand: the next one has to
+      // start a new line
+      const endsLine: boolean[] = [];
       const ops: string[] = [];
 
       // Only same-precedence operators join one flat chain: a multiplicative
@@ -506,6 +448,7 @@ export function printBinaryExpression(
             : printAtPosition("mid-line", () => print(p)),
         );
         operandNodes.push(unwrapToCore(n));
+        endsLine.push(hasTrailingLineComment(n));
       };
 
       flatten(path);
@@ -542,7 +485,15 @@ export function printBinaryExpression(
         const operandNode = operandNodes[i + 1];
         const breakGroupId = Symbol("operand");
 
-        if (operandNode && isHuggable(operandNode)) {
+        if (endsLine[i]) {
+          exprParts.push(
+            " ",
+            ops[i],
+            indent(
+              group([hardline, operand], { id: breakGroupId }),
+            ),
+          );
+        } else if (operandNode && isHuggable(operandNode)) {
           const hug = group(operand, { shouldBreak: true });
           // indentIfBreak DROPS its contents when the referenced group was
           // never printed (groupModeMap lookup yields neither break nor
@@ -589,43 +540,33 @@ export function printBinaryExpression(
     // Comparison operators
     const comparisonOperators = ["==", "<>", "<", ">", "<=", ">="];
     if (comparisonOperators.includes(operator)) {
-      const commentDocs: Doc[] = commentIndices.map((ci) =>
-        path.call(print, "children", ci),
-      );
       const leftDoc = path.call(print, "children", leftIdx);
       // The right-hand side only breaks onto its own (indented) line, so it
       // prints in "line-start" position.
       const rightDoc = printAtPosition("line-start", () =>
         path.call(print, "children", rightIdx),
       );
-      if (commentDocs.length > 0) {
-        return group([
-          leftDoc,
-          hardline,
-          join(hardline, commentDocs),
-          formatBinaryRhs(operator, rightDoc),
-        ]);
-      }
-      return group([leftDoc, formatBinaryRhs(operator, rightDoc)]);
+      return group([
+        leftDoc,
+        formatBinaryRhs(
+          operator,
+          rightDoc,
+          hasTrailingLineComment(node.children[leftIdx]),
+        ),
+      ]);
     }
 
     // Other operators
-    const commentDocs: Doc[] = commentIndices.map((ci) =>
-      path.call(print, "children", ci),
-    );
     const leftDoc = path.call(print, "children", leftIdx);
     const rightDoc = path.call(print, "children", rightIdx);
-    if (commentDocs.length > 0) {
-      return group([
-        leftDoc,
-        hardline,
-        join(hardline, commentDocs),
-        " ",
-        operator,
-        group([line, rightDoc]),
-      ]);
-    }
-    return group([leftDoc, " ", operator, group([line, rightDoc])]);
+    return group([
+      leftDoc,
+      " ",
+      operator,
+      hasTrailingLineComment(node.children[leftIdx])
+        ? indent([hardline, rightDoc])
+        : group([line, rightDoc]),
+    ]);
   }
 
   // Fallback

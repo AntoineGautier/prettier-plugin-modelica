@@ -5,6 +5,7 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
+import { hasLeadingOwnLineComment, hasTrailingLineComment } from "./comments.js";
 import {
   group,
   indent,
@@ -24,6 +25,22 @@ import {
 } from "./utils.js";
 
 /**
+ * True if the elements (array_arguments node) start on the line below the
+ * opening brace instead of next to it:
+ *
+ * - A comment leading the first element ends its line, so the element
+ *   cannot stay next to the brace.
+ * - A comment between the last element and the closing brace is indented
+ *   like the elements.
+ */
+function startsBelowOpener(elements: ASTNode | undefined): boolean {
+  return (
+    hasLeadingOwnLineComment(elements) ||
+    elements?.comments?.some((c) => c.beforeCloser) === true
+  );
+}
+
+/**
  * Print array_constructor node
  */
 export function printArrayConstructor(
@@ -34,6 +51,10 @@ export function printArrayConstructor(
   const node = path.getValue();
   const args = path.map(print, "children");
   const inAnnotation = isInsideAnnotation(path);
+
+  if (startsBelowOpener(node.children[0])) {
+    return ["{", indent([hardline, args]), "}"];
+  }
 
   if (inAnnotation) {
     // Check if this is a coordinate/numerical array - keep compact
@@ -102,6 +123,10 @@ export function printArrayArguments(
 
   if (inAnnotation) {
     const args = path.map(print, "children");
+    // A comment leading an element ends its line: one element per line
+    if (node.children.some((child) => hasLeadingOwnLineComment(child))) {
+      return join([",", hardline], args);
+    }
     if (isCoordinateArray(node)) {
       return join(",", args);
     }
@@ -140,12 +165,17 @@ export function printArrayArguments(
     continuationParts.push(
       ",",
       group([
-        line,
+        // A `//` comment after the previous element ends the line
+        hasTrailingLineComment(node.children[idx - 1]) ? hardline : line,
         printAtPosition("mid-line", () => path.call(print, "children", idx)),
       ]),
     );
   }
-  return [first, indent(continuationParts)];
+  // Below the opener, the elements are already indented relative to it
+  return [
+    first,
+    startsBelowOpener(node) ? continuationParts : indent(continuationParts),
+  ];
 }
 
 /**

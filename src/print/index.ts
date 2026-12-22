@@ -5,6 +5,11 @@
 
 import type { AstPath, Doc, Printer } from "prettier";
 import type { ASTNode } from "../parser.js";
+import {
+  appendDanglingComments,
+  breakAfterCommentedNode,
+  printWithComments,
+} from "./comments.js";
 import { printChildrenWithSpaces, type PrintFn } from "./utils.js";
 
 // Import terminal handlers
@@ -13,8 +18,6 @@ import {
   printUnsignedInteger,
   printUnsignedReal,
   printString,
-  printBlockComment,
-  printComment,
 } from "./terminal.js";
 
 // Import class handlers
@@ -175,8 +178,6 @@ const handlers: Record<string, PrintHandler> = {
   UNSIGNED_INTEGER: printUnsignedInteger,
   UNSIGNED_REAL: printUnsignedReal,
   STRING: printString,
-  BLOCK_COMMENT: printBlockComment,
-  comment: printComment,
 
   // Class definitions
   stored_definitions: printStoredDefinitions,
@@ -316,15 +317,36 @@ export const printModelica: Printer<ASTNode>["print"] = (
     return "";
   }
 
+  // Comments attached to the node (see comments.ts). Handlers that have a
+  // place for dangling comments print them; the rest are appended here.
+  const doc = appendDanglingComments(path, printNode(path, options, print));
+  return breakAfterCommentedNode(
+    node,
+    printWithComments(
+      path,
+      doc,
+      (options as { originalText: string }).originalText,
+    ),
+  );
+};
+
+function printNode(
+  path: AstPath<ASTNode>,
+  options: object,
+  print: PrintFn,
+): Doc {
+  const node = path.getValue();
+
   // Look up handler for this node type
   const handler = handlers[node.type];
   if (handler) {
     return handler(path, options, print);
   }
 
-  // Default fallback for unhandled node types
+  // Default fallback for unhandled node types (keyword and operator tokens
+  // end up here and print as their text)
   if (!node.children || node.children.length === 0) {
     return node.text ?? "";
   }
   return printChildrenWithSpaces(path, print);
-};
+}

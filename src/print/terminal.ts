@@ -1,11 +1,12 @@
 /**
  * Terminal node handlers for Modelica printer
- * Handles: IDENT, UNSIGNED_INTEGER, UNSIGNED_REAL, STRING, BLOCK_COMMENT, comment
+ * Handles: IDENT, UNSIGNED_INTEGER, UNSIGNED_REAL, STRING
+ * (comments are printed by Prettier, see comments.ts)
  */
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
-import { formatBlockComment, isInsideAnnotation, isPartOfStringConcatenation, type PrintFn } from "./utils.js";
+import { isInsideAnnotation, isPartOfStringConcatenation, type PrintFn } from "./utils.js";
 import { formatHTMLString, DEFAULT_PRESERVED_TAGS } from "./html-formatter.js";
 
 // HTML formatter toggle - will be set from printer.ts
@@ -99,29 +100,4 @@ export function printString(
   }
 
   return text;
-}
-
-/**
- * Print BLOCK_COMMENT node
- */
-export function printBlockComment(
-  path: AstPath<ASTNode>,
-  _options: object,
-  _print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  const text = node.text ?? "";
-  return formatBlockComment(text);
-}
-
-/**
- * Print comment node (line comment)
- */
-export function printComment(
-  path: AstPath<ASTNode>,
-  _options: object,
-  _print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  return node.text ?? "";
 }

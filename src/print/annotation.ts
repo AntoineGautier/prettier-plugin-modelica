@@ -5,8 +5,10 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
+import { hasTrailingLineComment } from "./comments.js";
 import {
   group,
+  hardline,
   indent,
   join,
   line,
@@ -59,7 +61,13 @@ export function printExternalClause(
     if (child.type === "language_specification") {
       parts.push(" ", path.call(print, "children", i));
     } else if (child.type === "external_function") {
-      parts.push(" ", path.call(print, "children", i));
+      // A `//` comment after the language ends the line
+      const previous = node.children[i - 1];
+      parts.push(
+        previous && hasTrailingLineComment(previous)
+          ? indent([hardline, path.call(print, "children", i)])
+          : [" ", path.call(print, "children", i)],
+      );
     }
     // annotation_clause is handled separately - don't add semicolon if we have annotation
   }

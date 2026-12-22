@@ -35,7 +35,7 @@ npm install && npm run build
 > [!NOTE]
 > The examples below use `--plugin prettier-plugin-modelica` and `npx modelica-format`, which apply
 > when installed from npm. If you built from source instead, use `--plugin ./dist/index.js` and
-> `npm run format` / `npm run parse`.
+> `npm run format -- path/to/file.mo`.
 
 ### Format a file (preview to stdout)
 
@@ -97,10 +97,12 @@ npx modelica-format path/to/file.mo --check
 > The `--check` option can be combined with `--write` or `--output` options.
 > If the correctness check fails, the formatting will not produce any output.
 
-### Simply parse (preview to stdout)
+### Print the syntax tree (from source only)
 
 ```bash
 npm run parse -- path/to/file.mo
+# Only the nodes that overlap lines 10 to 20
+npm run parse -- path/to/file.mo --start 10 --end 20
 ```
 
 ## Contributing

@@ -28,7 +28,7 @@
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run clean && npm run build",
     "format": "node dist/cli.js",
-    "parse": "tsx src/cli.ts",
+    "parse": "node test/debug-ast.js",
     "test": "npm run build && bash test/run-tests.sh",
     "test:indentcheck": "npm run build && bash test/run-tests.sh --indent-check",
     "changelog:preview": "commit-and-tag-version --dry-run"

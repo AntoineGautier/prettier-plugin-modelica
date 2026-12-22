@@ -4,6 +4,14 @@
 
 Versioning and `CHANGELOG.md` are derived automatically from commit messages on `main`, so PR titles/commits should follow [Conventional Commits](https://www.conventionalcommits.org/) (e.g. `feat: ...`, `fix: ...`) — other prefixes (`chore:`, `docs:`, `refactor:`, ...) are allowed but omitted from the changelog.
 
+## Tests
+
+`npm test` formats the `.mo` files under `test/`:
+
+- `test/data`: formatted files, that formatting must leave unchanged.
+- `test/input`: unformatted files. Each one must format to the file of the same name in `test/data`.
+- `test/invalid`: files with a syntax error, that must be rejected with the error given on their first line.
+
 ## Releasing
 
 Releases go straight to the public npm registry via [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC). A `staging` git branch lets you build and smoke-test a release candidate before it touches `main` or npm.

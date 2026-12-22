@@ -1,12 +1,14 @@
 /**
  * Expression handlers for Modelica printer
- * Handles: expression, if_expression, else_if_clause, simple_expression, range_expression, binary_expression, unary_expression, primary_expression, end_expression, literal_expression, string_literal_expression, unsigned_integer_literal_expression, unsigned_real_literal_expression, logical_literal_expression, parenthesized_expression, output_expression_list, expression_list
+ * Handles: if_expression, else_if_clause, range_expression, binary_expression, unary_expression, parenthesized_expression, output_expression_list, expression_list
  */
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { hasTrailingLineComment } from "./comments.js";
 import {
+  callField,
+  fieldNode,
   group,
   indent,
   indentIfBreak,
@@ -14,9 +16,10 @@ import {
   hardline,
   join,
   conditionalGroup,
-  printChildren,
-  printChildrenWithSpaces,
   printAtPosition,
+  printField,
+  printOptional,
+  printRepeated,
   currentPosition,
   currentSkewGroup,
   printWithSkewGroup,
@@ -24,15 +27,13 @@ import {
   type PrintFn,
 } from "./utils.js";
 
-/**
- * Print expression node
- */
-export function printExpression(
+/** Print the child in the given field in "mid-line" position */
+function printMidLine(
   path: AstPath<ASTNode>,
-  _options: object,
   print: PrintFn,
+  field: string,
 ): Doc {
-  return printChildren(path, print);
+  return printAtPosition("mid-line", () => printField(path, print, field));
 }
 
 /**
@@ -49,70 +50,23 @@ export function printIfExpression(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const children = node.children;
-  let childIdx = 0;
-
+  const { node } = path;
   const position = currentPosition();
-
-  const conditionParts: Doc[] = [];
-  let thenExprDoc: Doc = "";
-  let elseExprDoc: Doc = "";
-  const elseIfParts: Doc[] = [];
-
-  const skipKeywords = () => {
-    while (
-      childIdx < children.length &&
-      (children[childIdx].type === "then" ||
-        children[childIdx].type === "else")
-    ) {
-      childIdx++;
-    }
-  };
 
   // The condition stays glued after `if `, so it can still sit on a fluid
   // binding value's skewed first line: the skew group survives into it, and
   // a parenthesized condition compensates one level for its content (see
   // currentSkewGroup).
   const skewGroupId = currentSkewGroup();
-  if (children[childIdx]) {
-    const condIdx = childIdx;
-    const printCondition = () => path.call(print, "children", condIdx);
-    conditionParts.push(
-      printAtPosition("mid-line", () =>
-        skewGroupId
-          ? printWithSkewGroup(skewGroupId, printCondition)
-          : printCondition(),
-      ),
-    );
-    childIdx++;
-  }
-
-  skipKeywords();
-
-  if (children[childIdx] && children[childIdx].type !== "else_if_clause") {
-    const thenIdx = childIdx;
-    thenExprDoc = printAtPosition("mid-line", () =>
-      path.call(print, "children", thenIdx),
-    );
-    childIdx++;
-  }
-
-  while (childIdx < children.length) {
-    skipKeywords();
-    if (childIdx >= children.length) break;
-
-    const child = children[childIdx];
-    const idx = childIdx;
-    if (child.type === "else_if_clause") {
-      elseIfParts.push(path.call(print, "children", idx));
-    } else if (child.type !== "then" && child.type !== "else") {
-      elseExprDoc = printAtPosition("mid-line", () =>
-        path.call(print, "children", idx),
-      );
-    }
-    childIdx++;
-  }
+  const printCondition = () => printField(path, print, "condition");
+  const condition = printAtPosition("mid-line", () =>
+    skewGroupId
+      ? printWithSkewGroup(skewGroupId, printCondition)
+      : printCondition(),
+  );
+  const thenExprDoc = printMidLine(path, print, "thenExpression");
+  const elseIfClauses = printRepeated(path, print, "elseIfClause");
+  const elseExprDoc = printMidLine(path, print, "elseExpression");
 
   // Greedy clause packing: each conditionalGroup state keeps the longest
   // prefix of clauses that fits on the current line, hard-breaks, and lays
@@ -122,18 +76,18 @@ export function printIfExpression(
   // propagate breaks to enclosing groups.
   const clauses: Doc[] = [
     group(["then ", thenExprDoc]),
-    ...elseIfParts.map((doc) => group(doc)),
+    ...elseIfClauses.map((doc) => group(doc)),
     group(["else ", elseExprDoc]),
   ];
   const n = clauses.length;
 
   // A `//` comment after the condition or after a clause ends its line, so
   // the next clause cannot be packed behind it: one clause per line.
-  if (children.slice(0, -1).some((child) => hasTrailingLineComment(child))) {
+  if (node.children.slice(0, -1).some((child) => hasTrailingLineComment(child))) {
     const broken = [hardline, join(hardline, clauses)];
     return [
       "if ",
-      ...conditionParts,
+      condition,
       position === "line-start" ? broken : indent(broken),
     ];
   }
@@ -161,10 +115,10 @@ export function printIfExpression(
   const core = conditionalGroup(coreStates);
 
   if (position === "line-start") {
-    return ["if ", ...conditionParts, core];
+    return ["if ", condition, core];
   }
 
-  return ["if ", ...conditionParts, indent(core)];
+  return ["if ", condition, indent(core)];
 }
 
 /**
@@ -175,45 +129,12 @@ export function printElseIfClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const conditionParts: Doc[] = [];
-  let thenExprDoc: Doc = "";
-  let seenCondition = false;
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "then") continue;
-
-    const idx = i;
-    if (!seenCondition) {
-      conditionParts.push(
-        printAtPosition("mid-line", () => path.call(print, "children", idx)),
-      );
-      seenCondition = true;
-    } else {
-      thenExprDoc = printAtPosition("mid-line", () =>
-        path.call(print, "children", idx),
-      );
-    }
-  }
-
   return [
-    group(["elseif ", ...conditionParts]),
+    group(["elseif ", printMidLine(path, print, "condition")]),
     line,
     "then ",
-    thenExprDoc,
+    printMidLine(path, print, "expression"),
   ];
-}
-
-/**
- * Print simple_expression node
- */
-export function printSimpleExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  return printChildren(path, print);
 }
 
 /**
@@ -227,58 +148,83 @@ export function printRangeExpression(
   return join(":", path.map(print, "children"));
 }
 
+// Operators by precedence (MLS 3.7 section 3.2 Operator Precedence and
+// Associativity)
+const LOGICAL_OPERATORS = new Set(["and", "or"]);
+const COMPARISON_OPERATORS = new Set(["==", "<>", "<", ">", "<=", ">="]);
+const ADDITIVE_OPERATORS = new Set(["+", "-", ".+", ".-"]);
+const MULTIPLICATIVE_OPERATORS = new Set(["*", "/", ".*", "./"]);
+
+const operatorOf = (node: ASTNode): string =>
+  fieldNode(node, "operator")?.type ?? "";
+
+/** Operands and operators of a chain, in source order */
+interface OperatorChain {
+  operands: Doc[];
+  operandNodes: ASTNode[];
+  operators: string[];
+}
+
 /**
- * Helper to find operator and operand indices in a binary_expression
+ * Print the operands of the binary_expression at `path`. An operand that is
+ * itself a binary_expression with one of the given operators is replaced by
+ * its own operands.
  */
-function findBinaryParts(
-  n: ASTNode,
-): {
-  leftIdx: number;
-  opIdx: number;
-  rightIdx: number;
-  operator: string;
-} | null {
-  if (!n.children || n.children.length < 3) return null;
-  const operatorTypes = new Set([
-    "and",
-    "or",
-    "+",
-    "-",
-    "*",
-    "/",
-    "^",
-    ".+",
-    ".-",
-    ".*",
-    "./",
-    ".^",
-    "==",
-    "<>",
-    "<",
-    ">",
-    "<=",
-    ">=",
-  ]);
-  let opIdx = -1;
-  for (let i = 0; i < n.children.length; i++) {
-    const child = n.children[i];
-    if (operatorTypes.has(child.type)) {
-      opIdx = i;
-      break;
-    }
-  }
-  if (opIdx === -1) return null;
-  // Comments are not children (see comments.ts), so the operands are the
-  // only nodes around the operator.
-  const leftIdx = opIdx - 1;
-  const rightIdx = opIdx + 1;
-  if (leftIdx < 0 || rightIdx >= n.children.length) return null;
-  return {
-    leftIdx,
-    opIdx,
-    rightIdx,
-    operator: n.children[opIdx].text ?? n.children[opIdx].type,
+function printOperatorChain(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  operators: Set<string>,
+): OperatorChain {
+  const chain: OperatorChain = { operands: [], operandNodes: [], operators: [] };
+
+  const visitBinary = (binaryPath: AstPath<ASTNode>): void => {
+    callField(binaryPath, "operand1", visitOperand);
+    chain.operators.push(operatorOf(binaryPath.node));
+    callField(binaryPath, "operand2", visitOperand);
   };
+
+  const visitOperand = (operandPath: AstPath<ASTNode>): void => {
+    // A simple_expression wraps a single node, e.g. a binary_expression
+    const [inner] = operandPath.node.children;
+    if (
+      inner?.type === "binary_expression" &&
+      operators.has(operatorOf(inner))
+    ) {
+      operandPath.call(visitBinary, "children", 0);
+      return;
+    }
+    // The first operand keeps this chain's own position; the others are
+    // glued after their operator (or start a broken, indented line, which
+    // reads best with the same mid-line layout).
+    chain.operands.push(
+      chain.operands.length === 0
+        ? print(operandPath)
+        : printAtPosition("mid-line", () => print(operandPath)),
+    );
+    chain.operandNodes.push(operandPath.node);
+  };
+
+  visitBinary(path);
+  return chain;
+}
+
+/**
+ * True for an operand that can stay next to its operator and break inside
+ * its own brackets
+ */
+function isHuggable(operand: ASTNode): boolean {
+  let node = operand;
+  while (
+    node.type === "simple_expression" ||
+    node.type === "primary_expression"
+  ) {
+    node = node.children[0];
+  }
+  return (
+    node.type === "function_application" ||
+    node.type === "parenthesized_expression" ||
+    node.type === "array_constructor"
+  );
 }
 
 /**
@@ -289,288 +235,144 @@ export function printBinaryExpression(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts = findBinaryParts(node);
+  const operator = operatorOf(path.node);
 
-  if (parts) {
-    const { leftIdx, rightIdx, operator } = parts;
-
-    // Logical operators (and/or) - flatten SAME operator only
-    if (operator === "and" || operator === "or") {
-      const operands: Doc[] = [];
-      const ops: string[] = [];
-
-      const isSameOperator = (n: ASTNode): boolean =>
-        n.type === "binary_expression" &&
-        findBinaryParts(n)?.operator === operator;
-
-      // Flatten both operands of a same-operator binary_expression
-      const descend = (binaryPath: AstPath<ASTNode>): void => {
-        const innerParts = findBinaryParts(binaryPath.getValue());
-        if (!innerParts) return;
-        binaryPath.call(flattenLogical, "children", innerParts.leftIdx);
-        ops.push(innerParts.operator);
-        binaryPath.call(flattenLogical, "children", innerParts.rightIdx);
-      };
-
-      const flattenLogical = (p: AstPath<ASTNode>): void => {
-        const n = p.getValue();
-
-        // Same-operator operands are reached either directly or through a
-        // simple_expression wrapper.
-        if (isSameOperator(n)) {
-          descend(p);
-          return;
-        }
-        if (
-          n.type === "simple_expression" &&
-          n.children?.length === 1 &&
-          isSameOperator(n.children[0])
-        ) {
-          p.call(descend, "children", 0);
-          return;
-        }
-        // Operands after the first are glued after their operator once the
-        // chain breaks (`and <operand>`), i.e. they print mid-line.
-        operands.push(
-          operands.length === 0
-            ? print(p)
-            : printAtPosition("mid-line", () => print(p)),
-        );
-      };
-
-      flattenLogical(path);
-
-      if (ops.length === 0) {
-        return operands[0];
-      }
-
-      const continuationParts: Doc[] = [];
-      for (let i = 0; i < ops.length; i++) {
-        continuationParts.push(line, ops[i], " ", operands[i + 1]);
-      }
-      return group([operands[0], indent(continuationParts)]);
+  if (LOGICAL_OPERATORS.has(operator)) {
+    return printLogicalChain(path, print, operator);
+  }
+  // Only same-precedence operators join one flat chain: a multiplicative
+  // sub-chain inside an additive chain stays a single operand, so breaks
+  // prefer the additive operators and a product that must break indents
+  // one level deeper than the +/- continuation lines.
+  for (const operators of [ADDITIVE_OPERATORS, MULTIPLICATIVE_OPERATORS]) {
+    if (operators.has(operator)) {
+      return printArithmeticChain(path, print, operators);
     }
+  }
 
-    // Arithmetic operators
-    const additiveOperators = ["+", "-", ".+", ".-"];
-    const multiplicativeOperators = ["*", "/", ".*", "./"];
-    const arithmeticOperators = [
-      ...additiveOperators,
-      ...multiplicativeOperators,
-    ];
+  const operand1 = printField(path, print, "operand1");
+  // A `//` comment after the first operand ends the line
+  const forceBreak = hasTrailingLineComment(fieldNode(path.node, "operand1"));
 
-    if (arithmeticOperators.includes(operator)) {
-      const operands: Doc[] = [];
-      const operandNodes: ASTNode[] = [];
-      // True if a `//` comment follows the operand: the next one has to
-      // start a new line
-      const endsLine: boolean[] = [];
-      const ops: string[] = [];
+  if (COMPARISON_OPERATORS.has(operator)) {
+    // The right-hand side only breaks onto its own (indented) line, so it
+    // prints in "line-start" position.
+    const operand2 = printAtPosition("line-start", () =>
+      printField(path, print, "operand2"),
+    );
+    return group([operand1, formatBinaryRhs(operator, operand2, forceBreak)]);
+  }
 
-      // Only same-precedence operators join one flat chain: a multiplicative
-      // sub-chain inside an additive chain stays a single operand, so breaks
-      // prefer the additive operators and a product that must break indents
-      // one level deeper than the +/- continuation lines.
-      const topIsAdditive = additiveOperators.includes(operator);
-      const samePrecedence = (op: string): boolean =>
-        additiveOperators.includes(op) === topIsAdditive;
+  // Exponentiation
+  const operand2 = printField(path, print, "operand2");
+  return group([
+    operand1,
+    " ",
+    operator,
+    forceBreak ? indent([hardline, operand2]) : group([line, operand2]),
+  ]);
+}
 
-      const unwrapToBinary = (n: ASTNode): ASTNode | null => {
-        if (n.type === "binary_expression") return n;
-        if (n.type === "simple_expression" && n.children?.length === 1) {
-          return unwrapToBinary(n.children[0]);
-        }
-        return null;
-      };
+/**
+ * Print a chain of the same logical operator: it breaks before each operator
+ */
+function printLogicalChain(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  operator: string,
+): Doc {
+  const chain = printOperatorChain(path, print, new Set([operator]));
+  const [first, ...others] = chain.operands;
+  return group([
+    first,
+    indent(others.map((operand) => [line, operator, " ", operand])),
+  ]);
+}
 
-      const unwrapToCore = (n: ASTNode): ASTNode => {
-        if (
-          (n.type === "simple_expression" ||
-            n.type === "primary_expression" ||
-            n.type === "expression") &&
-          n.children?.length === 1
-        ) {
-          return unwrapToCore(n.children[0]);
-        }
-        return n;
-      };
+/**
+ * Print a chain of arithmetic operators of the same precedence: it breaks
+ * after the operators
+ */
+function printArithmeticChain(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+  chainOperators: Set<string>,
+): Doc {
+  const {
+    operands,
+    operandNodes,
+    operators: ops,
+  } = printOperatorChain(path, print, chainOperators);
 
-      const flatten = (p: AstPath<ASTNode>): void => {
-        const n = p.getValue();
+  // Each break-before group carries an id so that a hugging operand can
+  // be indented exactly when the immediately preceding operand broke
+  // onto its own (indented) line: the hug then continues that line, and
+  // its content (e.g. an argument list) must indent from that line, not
+  // from the chain's base level. When the preceding segment did not
+  // break (or hugged instead, leaving its id group unprinted),
+  // indentIfBreak resolves to no indent and the hug keeps the chain's
+  // base level — unless the chain tops a fluid binding value, whose
+  // first line is skewed two columns right of the state (see
+  // currentSkewGroup): a first-line hug then compensates on the fluid
+  // group instead.
+  const skewGroupId = currentSkewGroup();
+  const exprParts: Doc[] = [operands[0]];
+  let prevBreakGroupId: symbol | undefined;
 
-        const binaryNode = unwrapToBinary(n);
-        if (binaryNode) {
-          const innerParts = findBinaryParts(binaryNode);
-          if (
-            innerParts &&
-            arithmeticOperators.includes(innerParts.operator) &&
-            samePrecedence(innerParts.operator)
-          ) {
-            if (
-              n.type === "simple_expression" &&
-              n.children?.length === 1
-            ) {
-              p.call(
-                (innerPath) => {
-                  const innerNode = innerPath.getValue();
-                  if (innerNode.type === "binary_expression") {
-                    const ip = findBinaryParts(innerNode);
-                    if (ip) {
-                      innerPath.call(flatten, "children", ip.leftIdx);
-                      ops.push(ip.operator);
-                      innerPath.call(flatten, "children", ip.rightIdx);
-                    } else {
-                      flatten(innerPath);
-                    }
-                  } else {
-                    flatten(innerPath);
-                  }
-                },
-                "children",
-                0,
-              );
-              return;
-            } else if (n.type === "binary_expression") {
-              p.call(flatten, "children", innerParts.leftIdx);
-              ops.push(innerParts.operator);
-              p.call(flatten, "children", innerParts.rightIdx);
-              return;
-            }
-          }
-        }
-        // The first operand keeps this chain's own position; the others are
-        // glued after their operator (or start a broken, indented line, which
-        // reads best with the same mid-line layout).
-        operands.push(
-          operands.length === 0
-            ? print(p)
-            : printAtPosition("mid-line", () => print(p)),
-        );
-        operandNodes.push(unwrapToCore(n));
-        endsLine.push(hasTrailingLineComment(n));
-      };
+  for (let i = 0; i < ops.length; i++) {
+    const operand = operands[i + 1];
+    const breakGroupId = Symbol("operand");
 
-      flatten(path);
-
-      if (ops.length === 0) {
-        return operands[0];
-      }
-
-      const isHuggable = (n: ASTNode): boolean => {
-        return (
-          n.type === "function_application" ||
-          n.type === "parenthesized_expression" ||
-          n.type === "array_constructor"
-        );
-      };
-
-      // Each break-before group carries an id so that a hugging operand can
-      // be indented exactly when the immediately preceding operand broke
-      // onto its own (indented) line: the hug then continues that line, and
-      // its content (e.g. an argument list) must indent from that line, not
-      // from the chain's base level. When the preceding segment did not
-      // break (or hugged instead, leaving its id group unprinted),
-      // indentIfBreak resolves to no indent and the hug keeps the chain's
-      // base level — unless the chain tops a fluid binding value, whose
-      // first line is skewed two columns right of the state (see
-      // currentSkewGroup): a first-line hug then compensates on the fluid
-      // group instead.
-      const skewGroupId = currentSkewGroup();
-      const exprParts: Doc[] = [operands[0]];
-      let prevBreakGroupId: symbol | undefined;
-
-      for (let i = 0; i < ops.length; i++) {
-        const operand = operands[i + 1];
-        const operandNode = operandNodes[i + 1];
-        const breakGroupId = Symbol("operand");
-
-        if (endsLine[i]) {
-          exprParts.push(
+    if (hasTrailingLineComment(operandNodes[i])) {
+      exprParts.push(
+        " ",
+        ops[i],
+        indent(
+          group([hardline, operand], { id: breakGroupId }),
+        ),
+      );
+    } else if (isHuggable(operandNodes[i + 1])) {
+      const hug = group(operand, { shouldBreak: true });
+      // indentIfBreak DROPS its contents when the referenced group was
+      // never printed (groupModeMap lookup yields neither break nor
+      // flat), so every state must record the break-group's mode: the
+      // zero-width marker registers it as flat in the states that keep
+      // the operand on the current line.
+      const flatMarker = group("", { id: breakGroupId });
+      const hugIndentGroupId = prevBreakGroupId ?? skewGroupId;
+      exprParts.push(
+        conditionalGroup([
+          // Option 1: all inline
+          [flatMarker, " ", ops[i], " ", operand],
+          // Option 2: operand hugs the operator and breaks internally
+          [
+            flatMarker,
             " ",
             ops[i],
-            indent(
-              group([hardline, operand], { id: breakGroupId }),
-            ),
-          );
-        } else if (operandNode && isHuggable(operandNode)) {
-          const hug = group(operand, { shouldBreak: true });
-          // indentIfBreak DROPS its contents when the referenced group was
-          // never printed (groupModeMap lookup yields neither break nor
-          // flat), so every state must record the break-group's mode: the
-          // zero-width marker registers it as flat in the states that keep
-          // the operand on the current line.
-          const flatMarker = group("", { id: breakGroupId });
-          const hugIndentGroupId = prevBreakGroupId ?? skewGroupId;
-          exprParts.push(
-            conditionalGroup([
-              // Option 1: all inline
-              [flatMarker, " ", ops[i], " ", operand],
-              // Option 2: operand hugs the operator and breaks internally
-              [
-                flatMarker,
-                " ",
-                ops[i],
-                " ",
-                hugIndentGroupId
-                  ? indentIfBreak(hug, { groupId: hugIndentGroupId })
-                  : hug,
-              ],
-              // Option 3: break before the operand
-              [
-                " ",
-                ops[i],
-                indent(group([line, operand], { id: breakGroupId })),
-              ],
-            ]),
-          );
-        } else {
-          exprParts.push(
+            " ",
+            hugIndentGroupId
+              ? indentIfBreak(hug, { groupId: hugIndentGroupId })
+              : hug,
+          ],
+          // Option 3: break before the operand
+          [
             " ",
             ops[i],
             indent(group([line, operand], { id: breakGroupId })),
-          );
-        }
-        prevBreakGroupId = breakGroupId;
-      }
-
-      return group(exprParts);
-    }
-
-    // Comparison operators
-    const comparisonOperators = ["==", "<>", "<", ">", "<=", ">="];
-    if (comparisonOperators.includes(operator)) {
-      const leftDoc = path.call(print, "children", leftIdx);
-      // The right-hand side only breaks onto its own (indented) line, so it
-      // prints in "line-start" position.
-      const rightDoc = printAtPosition("line-start", () =>
-        path.call(print, "children", rightIdx),
+          ],
+        ]),
       );
-      return group([
-        leftDoc,
-        formatBinaryRhs(
-          operator,
-          rightDoc,
-          hasTrailingLineComment(node.children[leftIdx]),
-        ),
-      ]);
+    } else {
+      exprParts.push(
+        " ",
+        ops[i],
+        indent(group([line, operand], { id: breakGroupId })),
+      );
     }
-
-    // Other operators
-    const leftDoc = path.call(print, "children", leftIdx);
-    const rightDoc = path.call(print, "children", rightIdx);
-    return group([
-      leftDoc,
-      " ",
-      operator,
-      hasTrailingLineComment(node.children[leftIdx])
-        ? indent([hardline, rightDoc])
-        : group([line, rightDoc]),
-    ]);
+    prevBreakGroupId = breakGroupId;
   }
 
-  // Fallback
-  return printChildrenWithSpaces(path, print);
+  return group(exprParts);
 }
 
 /**
@@ -581,119 +383,11 @@ export function printUnaryExpression(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "not") {
-      parts.push("not ");
-    } else if (
-      child.type === "-" ||
-      child.type === "+" ||
-      child.type === ".-" ||
-      child.type === ".+"
-    ) {
-      parts.push(child.text ?? child.type);
-    } else {
-      parts.push(path.call(print, "children", i));
-    }
-  }
-  return parts;
-}
-
-/**
- * Print primary_expression node
- */
-export function printPrimaryExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  return printChildren(path, print);
-}
-
-/**
- * Print end_expression node
- */
-export function printEndExpression(
-  _path: AstPath<ASTNode>,
-  _options: object,
-  _print: PrintFn,
-): Doc {
-  return "end";
-}
-
-/**
- * Print literal_expression node
- */
-export function printLiteralExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  if (node.children.length === 0) {
-    return node.text ?? "";
-  }
-  return printChildren(path, print);
-}
-
-/**
- * Print string_literal_expression node
- */
-export function printStringLiteralExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  if (node.children.length === 0) {
-    return node.text ?? "";
-  }
-  return printChildren(path, print);
-}
-
-/**
- * Print unsigned_integer_literal_expression node
- */
-export function printUnsignedIntegerLiteralExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  if (node.children.length === 0) {
-    return node.text ?? "";
-  }
-  return printChildren(path, print);
-}
-
-/**
- * Print unsigned_real_literal_expression node
- */
-export function printUnsignedRealLiteralExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  if (node.children.length === 0) {
-    return node.text ?? "";
-  }
-  return printChildren(path, print);
-}
-
-/**
- * Print logical_literal_expression node
- */
-export function printLogicalLiteralExpression(
-  path: AstPath<ASTNode>,
-  _options: object,
-  _print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  return node.text ?? "";
+  return [
+    printField(path, print, "operator"),
+    operatorOf(path.node) === "not" ? " " : "",
+    printField(path, print, "operand"),
+  ];
 }
 
 /**
@@ -716,22 +410,22 @@ export function printParenthesizedExpression(
 ): Doc {
   const skewGroupId = currentSkewGroup();
   if (!skewGroupId) {
-    return group(["(", path.map(print, "children"), ")"]);
+    return group(["(", printOptional(path, print, "expressions"), ")"]);
   }
   const content = printAtPosition("mid-line", () =>
-    path.map(print, "children"),
+    printOptional(path, print, "expressions"),
   );
   return group(["(", indentIfBreak(content, { groupId: skewGroupId }), ")"]);
 }
 
 /**
  * Print output_expression_list node
- * 
+ *
  * Handles the case where some output slots are empty, indicated by
  * consecutive commas or a leading comma. For example:
  *   (,labels,cluSiz) - empty first slot
  *   (a,,c) - empty middle slot
- * 
+ *
  * The parser keeps the commas of this node among its children.
  */
 export function printOutputExpressionList(
@@ -741,7 +435,7 @@ export function printOutputExpressionList(
 ): Doc {
   const parts: Doc[] = [];
   path.each((childPath) => {
-    if (childPath.node.type === ",") {
+    if (childPath.node.fieldName === "comma") {
       // The space comes before the next expression, if any
       parts.push(",");
     } else {

@@ -12,60 +12,42 @@ import {
   hardline,
   join,
   isClassDefinitionElement,
+  printField,
+  printOptional,
+  printPrefixes,
+  printTerminated,
   type PrintFn,
 } from "./utils.js";
 
 /**
- * Build element list with blank lines around class definitions
+ * Print element_list node: `{ element ";" }` (MLS 3.7 section A.2.2 Class
+ * Definition), with blank lines around class definitions
  *
  * Comments are attached to the elements (see comments.ts): the ones leading
  * a class definition are printed with it, i.e. below the blank line.
- */
-function buildElementList(
-  node: ASTNode,
-  elements: Doc[],
-): Doc[] {
-  const result: Doc[] = [];
-  const blankLineBefore = new Set<number>();
-
-  // First pass: identify where blank lines should go
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    const isClassDef = isClassDefinitionElement(child);
-    const prevChild = i > 0 ? node.children[i - 1] : null;
-    const prevIsClassDef = prevChild ? isClassDefinitionElement(prevChild) : false;
-
-    if (i > 0 && (isClassDef || prevIsClassDef)) {
-      blankLineBefore.add(i);
-    }
-  }
-
-  // Second pass: build the result with appropriate blank lines
-  for (let i = 0; i < elements.length; i++) {
-    if (i > 0) {
-      if (blankLineBefore.has(i)) {
-        result.push(hardline, hardline);
-      } else {
-        result.push(hardline);
-      }
-    }
-    result.push(elements[i]);
-  }
-
-  return result;
-}
-
-/**
- * Print element_list node
  */
 export function printElementList(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const elements = path.map(print, "children");
-  return buildElementList(node, elements);
+  const parts: Doc[] = [];
+  let previous: ASTNode | undefined;
+  path.each((elementPath) => {
+    const element = elementPath.node;
+    if (previous) {
+      parts.push(hardline);
+      if (
+        isClassDefinitionElement(previous) ||
+        isClassDefinitionElement(element)
+      ) {
+        parts.push(hardline);
+      }
+    }
+    parts.push(printTerminated(elementPath, print));
+    previous = element;
+  }, "children");
+  return parts;
 }
 
 /**
@@ -73,13 +55,15 @@ export function printElementList(
  */
 export function printPublicElementList(
   path: AstPath<ASTNode>,
-  _options: object,
+  options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const elements = path.map(print, "children");
-  const result = buildElementList(node, elements);
-  return [hardline, "public", hardline, result];
+  return [
+    hardline,
+    "public",
+    hardline,
+    printElementList(path, options, print),
+  ];
 }
 
 /**
@@ -87,13 +71,15 @@ export function printPublicElementList(
  */
 export function printProtectedElementList(
   path: AstPath<ASTNode>,
-  _options: object,
+  options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const elements = path.map(print, "children");
-  const result = buildElementList(node, elements);
-  return [hardline, "protected", hardline, result];
+  return [
+    hardline,
+    "protected",
+    hardline,
+    printElementList(path, options, print),
+  ];
 }
 
 /**
@@ -109,34 +95,23 @@ export function printNamedElement(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  const tail: Doc[] = [];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (!child.isNamed) {
-      // Prefix keyword (redeclare, final, inner, outer, replaceable)
-      parts.push(child.type, " ");
-    } else if (
-      child.type === "component_clause" ||
-      child.type === "class_definition"
-    ) {
-      parts.push(path.call(print, "children", i));
-    } else if (
-      child.type === "constraining_clause" ||
-      child.type === "description_string" ||
-      child.type === "annotation_clause"
-    ) {
-      tail.push(indent([line, path.call(print, "children", i)]));
-    }
-  }
+  const onNextLine = (doc: Doc): Doc => indent([line, doc]);
+  const head: Doc[] = [
+    printPrefixes(path, print),
+    printOptional(path, print, "classDefinition"),
+    printOptional(path, print, "componentClause"),
+  ];
+  const tail: Doc[] = [
+    printOptional(path, print, "constrainingClause", onNextLine),
+    printOptional(path, print, "descriptionString", onNextLine),
+    printOptional(path, print, "annotationClause", onNextLine),
+  ];
 
   // A class definition spanning several lines ends with `end IDENT`: the
   // tail goes on that line if it fits
-  return isClassDefinitionElement(node)
-    ? [group(parts), group(tail), ";"]
-    : group([...parts, ...tail, ";"]);
+  return isClassDefinitionElement(path.node)
+    ? [group(head), group(tail)]
+    : group([head, tail]);
 }
 
 /**
@@ -152,29 +127,19 @@ export function printImportClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["import "];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.fieldName === "alias") {
-      parts.push(child.text ?? "", " = ");
-    } else if (child.type === "name") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.fieldName === "wildcard") {
-      parts.push(".*");
-    } else if (child.type === "import_list") {
-      parts.push(".{", path.call(print, "children", i), "}");
-    } else if (
-      child.type === "description_string" ||
-      child.type === "annotation_clause"
-    ) {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    }
-  }
-
-  parts.push(";");
-  return group(parts);
+  return group([
+    "import ",
+    printOptional(path, print, "alias", (doc) => [doc, " = "]),
+    printField(path, print, "name"),
+    printOptional(path, print, "wildcard", (doc) => [".", doc]),
+    printOptional(path, print, "imports", (doc) => [".{", doc, "}"]),
+    printOptional(path, print, "descriptionString", (doc) =>
+      indent([line, doc]),
+    ),
+    printOptional(path, print, "annotationClause", (doc) =>
+      indent([line, doc]),
+    ),
+  ]);
 }
 
 /**
@@ -196,22 +161,14 @@ export function printExtendsClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["extends "];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "extends") {
-      // Skip - we already added "extends " manually above
-    } else if (child.type === "type_specifier") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "class_modification") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "annotation_clause") {
-      parts.push(indent([hardline, path.call(print, "children", i)]));
-    }
-  }
-  parts.push(";");
-  return group(parts);
+  return group([
+    "extends ",
+    printField(path, print, "typeSpecifier"),
+    printOptional(path, print, "classModification"),
+    printOptional(path, print, "annotationClause", (doc) =>
+      indent([hardline, doc]),
+    ),
+  ]);
 }
 
 /**
@@ -222,15 +179,9 @@ export function printConstrainingClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["constrainedby "];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "type_specifier") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "class_modification") {
-      parts.push(path.call(print, "children", i));
-    }
-  }
-  return group(parts);
+  return group([
+    "constrainedby ",
+    printField(path, print, "typeSpecifier"),
+    printOptional(path, print, "classModification"),
+  ]);
 }

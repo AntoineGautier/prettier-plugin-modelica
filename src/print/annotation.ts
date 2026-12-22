@@ -1,39 +1,35 @@
 /**
  * Annotation handlers for Modelica printer
- * Handles: description_string, annotation_clause, external_clause, language_specification, external_function
+ * Handles: description_string, annotation_clause, external_clause, external_function
  */
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { hasTrailingLineComment } from "./comments.js";
 import {
+  callField,
+  fieldNode,
   group,
   hardline,
   indent,
   join,
   line,
   softline,
-  printChildren,
+  printField,
+  printOptional,
   type PrintFn,
 } from "./utils.js";
 
 /**
- * Print description_string node
+ * Print description_string node: `STRING { "+" STRING }` (MLS 3.7 section
+ * A.2.7 Expressions)
  */
 export function printDescriptionString(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  // `STRING { "+" STRING }` (MLS 3.7 section A.2.7 Expressions): the
-  // children are the strings and the `+` tokens between them
-  const strings: Doc[] = [];
-  path.each((childPath) => {
-    if (childPath.node.type !== "+") {
-      strings.push(print(childPath));
-    }
-  }, "children");
-  return group(indent(join([" +", line], strings)));
+  return group(indent(join([" +", line], path.map(print, "children"))));
 }
 
 /**
@@ -44,59 +40,32 @@ export function printAnnotationClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  // The class-level annotation is followed by its own `;` (composition,
-  // MLS 3.7 section A.2.2 Class Definition)
-  const parent = path.getParentNode();
-  const isClassLevel =
-    parent?.type === "long_class_specifier" ||
-    parent?.type === "extends_class_specifier";
-  if (isClassLevel) {
-    return ["annotation", ...printChildren(path, print), ";"];
-  }
-  return ["annotation", ...printChildren(path, print)];
+  return ["annotation", printField(path, print, "classModification")];
 }
 
 /**
- * Print external_clause node
+ * Print external_clause node (MLS 3.7 section A.2.2 Class Definition,
+ * composition)
  */
 export function printExternalClause(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = ["external"];
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "language_specification") {
-      parts.push(" ", path.call(print, "children", i));
-    } else if (child.type === "external_function") {
-      // A `//` comment after the language ends the line
-      const previous = node.children[i - 1];
-      parts.push(
-        previous && hasTrailingLineComment(previous)
-          ? indent([hardline, path.call(print, "children", i)])
-          : [" ", path.call(print, "children", i)],
-      );
-    } else if (child.type === "annotation_clause") {
-      parts.push(indent([hardline, path.call(print, "children", i)]));
-    }
-  }
-
-  parts.push(";");
-  return parts;
-}
-
-/**
- * Print language_specification node
- */
-export function printLanguageSpecification(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  return printChildren(path, print);
+  // A `//` comment after the language ends the line
+  const language = fieldNode(path.node, "languageSpecification");
+  const breakAfterLanguage = hasTrailingLineComment(language);
+  return [
+    "external",
+    printOptional(path, print, "languageSpecification", (doc) => [" ", doc]),
+    printOptional(path, print, "externalFunction", (doc) =>
+      breakAfterLanguage ? indent([hardline, doc]) : [" ", doc],
+    ),
+    printOptional(path, print, "annotationClause", (doc) =>
+      indent([hardline, doc]),
+    ),
+    ";",
+  ];
 }
 
 /**
@@ -109,37 +78,16 @@ export function printExternalFunction(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  const hasArguments = node.children.some((c) => c.type === "expression_list");
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "component_reference") {
-      // This is the output variable (before the =)
-      parts.push(path.call(print, "children", i), " = ");
-    } else if (child.type === "IDENT") {
-      // This is the function name
-      parts.push(path.call(print, "children", i));
-      if (!hasArguments) {
-        parts.push("()");
-      }
-    } else if (child.type === "expression_list") {
-      // Format arguments like regular function calls with breaking
-      const args: Doc[] = [];
-      for (let j = 0; j < child.children.length; j++) {
-        args.push(path.call(print, "children", i, "children", j));
-      }
-      if (args.length === 1) {
-        parts.push(group(["(", args[0], ")"]));
-      } else {
-        // Closing paren attached to last arg
-        parts.push(
-          group(["(", indent([softline, join([",", line], args), ")"]),]),
-        );
-      }
-    }
-  }
-
-  return parts;
+  const args = fieldNode(path.node, "expressions")
+    ? callField(path, "expressions", (listPath) =>
+        listPath.map(print, "children"),
+      )
+    : [];
+  return [
+    printOptional(path, print, "componentReference", (doc) => [doc, " = "]),
+    printField(path, print, "identifier"),
+    args.length > 1
+      ? group(["(", indent([softline, join([",", line], args), ")"])])
+      : group(["(", args, ")"]),
+  ];
 }

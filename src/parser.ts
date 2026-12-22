@@ -6,7 +6,6 @@
  */
 
 import { Parser, Language, Node as TSNode, Tree } from "web-tree-sitter";
-import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
@@ -66,6 +65,7 @@ export interface ASTNode {
   isMissing: boolean;
   /** False for anonymous tokens (keywords, operators) kept in `children` */
   isNamed: boolean;
+  /** Field of the parent's grammar rule that this node belongs to */
   fieldName?: string;
   /**
    * On the root node: every comment of the file in source order, as Prettier
@@ -131,101 +131,11 @@ export interface ParseResult {
 }
 
 /**
- * Anonymous tokens to include in the AST.
- * These are operators and keywords that appear as children of expression nodes
- * and need to be preserved for correct formatting.
- * 
- * Excludes punctuation (., ;, [, ], (, ), {, }, ,, :) which is handled
- * explicitly by the printer.
+ * Keywords that are kept in the AST although the grammar does not give them a
+ * field: they anchor the comments written next to them (see
+ * print/comments.ts).
  */
-const INCLUDED_ANONYMOUS_TOKENS = new Set([
-  // Binary operators (children of binary_expression)
-  "and",
-  "or",
-  "+",
-  "-",
-  "*",
-  "/",
-  "^",
-  ".+",
-  ".-",
-  ".*",
-  "./",
-  ".^",
-  "==",
-  "<>",
-  "<",
-  ">",
-  "<=",
-  ">=",
-  // Unary operator (child of unary_expression)
-  "not",
-  // Built-in function keywords (children of function_application)
-  // See grammar.js line 627: choice(component_reference, "der", "initial", "pure")
-  "initial",
-  "der",
-  "pure",
-  // Redeclaration keywords (children of component_redeclaration, class_redeclaration)
-  "redeclare",
-  "replaceable",
-  "final",
-  "each",
-  // Element prefix keywords (children of named_element)
-  "inner",
-  "outer",
-  // Class prefix keyword (children of class_prefixes)
-  "encapsulated",
-  // Constraining clause keyword
-  "constrainedby",
-  // Control flow keywords. Besides marking the clauses, they anchor the
-  // comments that follow them on the same line (see print/comments.ts).
-  // Note: if/elseif/when/elsewhen excluded - they would break if_expression handling
-  "else",
-  "then",
-  "loop",
-  // Class specifier keywords (children of extends_class_specifier)
-  "extends",
-  "end",
-  // Iterator/comprehension keywords (children of function_call_args for sum/product/etc.)
-  "for",
-  "in",
-  // Component prefixes (children of component_clause; "input"/"output" are
-  // also the only content of base_prefix)
-  "flow",
-  "stream",
-  "constant",
-  "discrete",
-  "parameter",
-  "input",
-  "output",
-]);
-
-/**
- * Fields whose token is punctuation but carries meaning, so it has to be in
- * the AST for the printer to write it back:
- *
- * - "global": the leading `.` of a global-scope name (MLS 3.7 section 5.3.3).
- * - "unspecified": the `:` of `enumeration(:)` (MLS 3.7 section 4.9.5.4
- *   Unspecified Enumeration).
- * - "wildcard": the `*` of an unqualified import `import A.B.*;` (MLS 3.7
- *   section 13.2 Importing Definitions from a Package).
- */
-const INCLUDED_FIELD_TOKENS = new Set(["global", "unspecified", "wildcard"]);
-
-/**
- * Node types whose anonymous tokens are all kept in the AST, because the
- * named children alone do not tell what was written (MLS 3.7 appendix A):
- *
- * - class_prefixes consists of keywords only (section A.2.2 Class Definition,
- *   class-prefixes).
- * - In output_expression_list, every expression is optional: the commas give
- *   the position of the omitted ones, as in `(, a, , b)` (section A.2.7
- *   Expressions, output-expression-list).
- */
-const NODES_WITH_ALL_TOKENS = new Set([
-  "class_prefixes",
-  "output_expression_list",
-]);
+const ANCHOR_KEYWORDS = new Set(["then", "else", "loop", "end"]);
 
 /** Comment node types. Both are tree-sitter "extras": they can appear anywhere. */
 const COMMENT_TYPES = new Set(["comment", "BLOCK_COMMENT"]);
@@ -259,10 +169,14 @@ interface Collected {
  * conversion is done (see parse): whatever the printers need has to be
  * copied here.
  *
- * Includes named children plus specific operator/keyword tokens needed by the printer.
- * Excludes punctuation like '.', ';', '[', ']', '(', ')' etc., except the
- * tokens of INCLUDED_FIELD_TOKENS and NODES_WITH_ALL_TOKENS, which carry
- * semantics.
+ * Includes the named children and the tokens that carry semantics, which are
+ * the ones the grammar gives a field: operators, prefix keywords, the leading
+ * `.` of a global name (MLS 3.7 section 5.3.3 Global Name Lookup), the `:` of
+ * `enumeration(:)` (section 4.9.5.4 Unspecified Enumeration), the `*` of an
+ * unqualified import (section 13.2 Importing Definitions from a Package), the
+ * commas of an output expression list, where every expression is optional
+ * (section A.2.7 Expressions), etc. The other tokens (punctuation, keywords
+ * that are implied by the node type) are written by the printers.
  *
  * Comments are not kept as children: they are collected, in source order,
  * into `comments` and handed to Prettier through the root node, which
@@ -280,7 +194,6 @@ function convertNode(
     collected.errorNodes.push(node);
   }
 
-  // Include named children and specific anonymous tokens (operators, keywords)
   let previousSiblingType: string | undefined;
   let previousNamedChild: ASTNode | undefined;
   const pendingComments: ASTNode[] = [];
@@ -305,13 +218,10 @@ function convertNode(
       }
       pendingComments.length = 0;
       const childFieldName = node.fieldNameForChild(i) || undefined;
-      // Include if named OR if it's a needed anonymous token
       if (
         child.isNamed ||
-        INCLUDED_ANONYMOUS_TOKENS.has(child.type) ||
-        NODES_WITH_ALL_TOKENS.has(type) ||
-        (childFieldName !== undefined &&
-          INCLUDED_FIELD_TOKENS.has(childFieldName))
+        childFieldName !== undefined ||
+        ANCHOR_KEYWORDS.has(child.type)
       ) {
         const convertedChild = convertNode(child, collected, childFieldName);
         children.push(convertedChild);
@@ -463,108 +373,5 @@ export async function parse(
     return convertTree(tree);
   } finally {
     tree.delete();
-  }
-}
-
-/**
- * Parse Modelica file using web-tree-sitter (WASM) bindings
- * @param filePath Path to the Modelica file
- * @returns ParseResult with AST and error information
- */
-export async function parseFile(filePath: string): Promise<ParseResult> {
-  const absolutePath = path.resolve(filePath);
-  const sourceCode = fs.readFileSync(absolutePath, "utf8");
-  return parse(sourceCode);
-}
-
-/**
- * Walk the AST and call visitor for each node
- */
-export function walk(
-  node: ASTNode,
-  visitor: (node: ASTNode, parent: ASTNode | null) => void,
-  parent: ASTNode | null = null,
-): void {
-  visitor(node, parent);
-  for (const child of node.children) {
-    walk(child, visitor, node);
-  }
-}
-
-/**
- * Find all nodes of a specific type
- */
-export function findNodesByType(node: ASTNode, type: string): ASTNode[] {
-  const results: ASTNode[] = [];
-  walk(node, (n) => {
-    if (n.type === type) {
-      results.push(n);
-    }
-  });
-  return results;
-}
-
-/**
- * Find the deepest node at a given position
- */
-export function findNodeAtPosition(
-  node: ASTNode,
-  row: number,
-  column: number,
-): ASTNode | null {
-  const { start, end } = node.range;
-
-  // Check if position is within this node
-  const afterStart =
-    row > start.row || (row === start.row && column >= start.column);
-  const beforeEnd = row < end.row || (row === end.row && column <= end.column);
-
-  if (!afterStart || !beforeEnd) {
-    return null;
-  }
-
-  // Check children for more specific match
-  for (const child of node.children) {
-    const found = findNodeAtPosition(child, row, column);
-    if (found) {
-      return found;
-    }
-  }
-
-  // No child matched, return this node
-  return node;
-}
-
-/**
- * Get the text content of a node (for leaf nodes like identifiers)
- */
-export function getNodeText(node: ASTNode): string {
-  return node.text || "";
-}
-
-/**
- * Check if the parser is available
- */
-export async function isParserAvailable(): Promise<boolean> {
-  try {
-    const parser = await getParser();
-    // Try to parse a simple Modelica snippet
-    const tree = parser.parse("model Test end Test;");
-    const isAvailable = tree?.rootNode.type === "stored_definitions";
-    tree?.delete();
-    return isAvailable;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Get tree-sitter version
- */
-export function getParserVersion(): string | null {
-  try {
-    return "web-tree-sitter (WASM bindings)";
-  } catch {
-    return null;
   }
 }

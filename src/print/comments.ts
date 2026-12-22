@@ -22,8 +22,10 @@ import { isCommentNode, type ASTNode } from "../parser.js";
 import {
   builders,
   formatBlockComment,
+  group,
   hardline,
   indent,
+  indentIfBreak,
   join,
 } from "./utils.js";
 
@@ -451,6 +453,28 @@ export function hasLeadingOwnLineComment(node: ASTNode | undefined): boolean {
   return false;
 }
 
+/**
+ * True if a block comment is attached in front of the node, next to the code
+ * that precedes it, and a line break follows it in the source: the node may
+ * be printed on the next line (see printWithComments).
+ */
+export function hasLeadingEndOfLineComment(node: ASTNode | undefined): boolean {
+  for (let n = node; n; n = n.children[0]) {
+    if (
+      n.comments?.some(
+        (c) =>
+          c.leading &&
+          !c.sameLine &&
+          isBlockComment(c) &&
+          c.placement === "endOfLine",
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // ===========================================
 // Printing
 // ===========================================
@@ -674,4 +698,48 @@ export function printListBelowOpener(
   close: string,
 ): Doc {
   return [open, indent([hardline, join([",", hardline], items)]), close];
+}
+
+/**
+ * List layout with a comment next to the opener. If the line breaks after the
+ * comment, every item is on its own line, indented relative to the opener:
+ *
+ *   annotation(/* comment *\/
+ *     Placement(...),
+ *     Dialog(...))
+ */
+export function printListBelowComment(
+  open: string,
+  items: Doc[],
+  close: string,
+): Doc {
+  const groupId = Symbol("below-comment");
+  return group(
+    [
+      open,
+      indentIfBreak([join([",", hardline], items), close], { groupId }),
+    ],
+    { id: groupId },
+  );
+}
+
+/**
+ * List layout with the first item next to the opener and the others on their
+ * own lines. A single item stays between the brackets.
+ */
+export function printListNextToOpener(
+  open: string,
+  items: Doc[],
+  close: string,
+): Doc {
+  const [first, ...others] = items;
+  if (others.length === 0) {
+    return [open, first, close];
+  }
+  return [
+    open,
+    first,
+    ",",
+    indent([hardline, join([",", hardline], others), close]),
+  ];
 }

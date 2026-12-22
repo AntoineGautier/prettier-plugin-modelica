@@ -11,13 +11,61 @@ import type { ASTNode } from "../parser.js";
 // Type Definitions
 // ===========================================
 
+/**
+ * Layout context that an expression gets from its parent.
+ *
+ * Every breaking construct (binary chains, comparisons, function args,
+ * if-expressions) unconditionally indents its own continuation lines, so
+ * indentation composes without any knowledge of ancestors. The parent only
+ * tells where the expression starts.
+ *
+ * A child printed with `print(childPath)` gets an empty context. The printers
+ * of nodes that start with their child (expression wrappers, parentheses, the
+ * first operand of a chain, ...) pass their own context on, see withContext.
+ */
+export interface PrintContext {
+  /**
+   * Position of the expression relative to the line it starts on. It decides
+   * the layout, not the indentation ownership:
+   *
+   * - "mid-line" (default): the expression continues a line (`name=`,
+   *   `then `, `lhs = ` in equations, function args, binary operands). An
+   *   if-expression here indents its then/else branches relative to `if`.
+   * - "line-start": the expression begins a line of its own (comparison rhs
+   *   after the operator breaks). An if-expression here keeps then/else
+   *   aligned with `if`.
+   */
+  position?: "line-start" | "mid-line";
+  /**
+   * Id of the ` =` group of the declaration whose binding value starts with
+   * this expression. A fluid binding value keeps the declaration's
+   * indentation state even when the ` =` group breaks and the value starts
+   * its own line two columns further right (see formatFluidAssignmentRhs).
+   * That skew is wanted for self-indenting constructs (chain continuations
+   * and if clauses land flush with the value's first line) but an argument
+   * list opening on that first line would break flush with its own call.
+   * Printers of such constructs wrap their indent in indentIfBreak on this
+   * group, adding the missing level exactly when the ` =` group broke.
+   *
+   * Only content that can still be on the value's first line gets it: an
+   * operand that broke off or an argument on its own line starts at a column
+   * that matches the indentation state again.
+   */
+  skewGroupId?: symbol;
+}
+
 /** What a printer can pass to the print of a child */
-export interface PrintArgs {
+export interface PrintArgs extends PrintContext {
   /** Text that ends the child, printed in front of its trailing comments */
   terminator?: string;
 }
 
-/** `args` is a number in `path.map(print)`, which passes the child's index */
+/**
+ * `args` is a number in `path.map(print)`, which passes the child's index.
+ *
+ * Print each child only once: Prettier does not cache the doc of a child that
+ * is printed with `args`, and its comments are only part of the first one.
+ */
 export type PrintFn = (
   path: AstPath<ASTNode>,
   args?: PrintArgs | number,
@@ -28,7 +76,13 @@ export type PrintHandler = (
   path: AstPath<ASTNode>,
   options: object,
   print: PrintFn,
+  context: PrintContext,
 ) => Doc;
+
+/** Print function that gives the children it prints the given context */
+export function withContext(print: PrintFn, context: PrintContext): PrintFn {
+  return (path) => print(path, context);
+}
 
 // ===========================================
 // Access by Grammar Field
@@ -163,97 +217,8 @@ export const GRAPHICAL_PRIMITIVES = new Set([
 ]);
 
 // ===========================================
-// Continuation Line Handling
+// Formatting Helpers
 // ===========================================
-
-/**
- * Position of an expression relative to the line it starts on.
- *
- * Every breaking construct (binary chains, comparisons, function args,
- * if-expressions) unconditionally indents its own continuation lines, so
- * indentation composes without any knowledge of ancestors. The only context
- * a construct needs from its parent is its layout position (which decides
- * layout, not indentation ownership):
- *
- * - "mid-line": the expression continues a line (`name=`, `then `, `lhs = `
- *   in equations, function args, binary operands). An if-expression here
- *   indents its then/else branches relative to `if`.
- * - "line-start": the expression begins a line of its own (declaration rhs
- *   after ` =` breaks, comparison rhs after the operator breaks). An
- *   if-expression here keeps then/else aligned with `if`.
- *
- * The parent sets the position by wrapping the child's print call in
- * printAtPosition().
- *
- * ⚠️ Prettier caches the printed doc per node: only the FIRST print of a
- * node builds its doc. A position wrapper is therefore only effective if it
- * wraps the first print of that subtree — never pre-print children (e.g. a
- * blanket `path.map(print, "children")`) that are later re-printed with a
- * position wrapper, or the wrapper will silently see the cached doc.
- */
-export type ExprPosition = "line-start" | "mid-line";
-
-const positionStack: ExprPosition[] = [];
-
-/**
- * Prints a subexpression with the given position context.
- *
- * Also clears the skew group: repositioned subexpressions (a broken-off
- * operand, an argument on its own line) start at a column that matches the
- * indentation state again, so first-line compensation must not reach them.
- */
-export function printAtPosition<T>(position: ExprPosition, print: () => T): T {
-  positionStack.push(position);
-  skewGroupStack.push(undefined);
-  try {
-    return print();
-  } finally {
-    positionStack.pop();
-    skewGroupStack.pop();
-  }
-}
-
-/**
- * Position context set by the nearest enclosing construct. Defaults to
- * "mid-line" (the safe choice: it can only add indentation, never lose it).
- */
-export function currentPosition(): ExprPosition {
-  return positionStack[positionStack.length - 1] ?? "mid-line";
-}
-
-/**
- * Skew group context. A fluid binding value keeps the declaration's
- * indentation state even when the ` =` group breaks and the value starts its
- * own line two columns further right (see formatFluidAssignmentRhs). That
- * skew is wanted for self-indenting constructs — chain continuations and if
- * clauses land flush with the value's first line — but an argument list
- * opening on that first line would break flush with its own call. Printers
- * of such constructs read the group id here and wrap their indent in
- * indentIfBreak on it, adding the missing level exactly when the ` =` group
- * broke. The context survives only plain pass-through prints (expression
- * wrappers, parentheses, a chain's first operand), i.e. content that can
- * still be on the value's first line; printAtPosition clears it.
- */
-const skewGroupStack: (symbol | undefined)[] = [];
-
-/**
- * Prints a subexpression with the given skew group in scope.
- */
-export function printWithSkewGroup<T>(groupId: symbol, print: () => T): T {
-  skewGroupStack.push(groupId);
-  try {
-    return print();
-  } finally {
-    skewGroupStack.pop();
-  }
-}
-
-/**
- * Skew group set by the nearest enclosing fluid assignment, if any.
- */
-export function currentSkewGroup(): symbol | undefined {
-  return skewGroupStack[skewGroupStack.length - 1];
-}
 
 /**
  * Formats the right-hand side of a binary operator with line-break behavior.
@@ -267,10 +232,6 @@ export function formatBinaryRhs(
 ): Doc {
   return [" ", operator, indent(group([forceBreak ? hardline : line, rhsDoc]))];
 }
-
-// ===========================================
-// Formatting Helpers
-// ===========================================
 
 /**
  * Formats an assignment with proper spacing and line-break behavior.
@@ -295,7 +256,7 @@ export function formatAssignmentRhs(rhsDoc: Doc): Doc {
  * continuations, if clauses) then land flush with the value's first line.
  * Constructs that would break flush with their own opener because of this
  * skew (argument lists opening on the value's first line) compensate via the
- * group id — see currentSkewGroup.
+ * group id, see PrintContext.
  */
 export function formatFluidAssignmentRhs(rhsDoc: Doc, groupId?: symbol): Doc {
   return [
@@ -458,18 +419,19 @@ export function isDocumentationHTML(path: AstPath<ASTNode>): boolean {
   // Up to the modification `= expression`, every node must only wrap the
   // string: a node with other children (an operator and a second operand, a
   // description string, ...) means the string is not the whole value.
-  let depth = 0;
-  let ancestor = path.getParentNode(depth);
-  while (ancestor && ancestor.type !== "modification") {
-    if (ancestor.children.length !== 1) return false;
-    ancestor = path.getParentNode(++depth);
+  const { ancestors } = path;
+  const depth = ancestors.findIndex((n) => n.type === "modification");
+  if (
+    depth === -1 ||
+    ancestors.slice(0, depth).some((n) => n.children.length !== 1)
+  ) {
+    return false;
   }
-  if (!ancestor) return false;
 
   // modification <- element_modification (info | revisions) <- argument_list
   // <- class_modification <- modification <- element_modification
   // (Documentation) <- argument_list <- class_modification <- annotation_clause
-  const at = (offset: number) => path.getParentNode(depth + offset);
+  const at = (offset: number) => ancestors.at(depth + offset);
   const field = elementModificationName(at(1));
   return (
     (field === "info" || field === "revisions") &&
@@ -538,8 +500,8 @@ export function isGraphicsArray(path: AstPath<ASTNode>): boolean {
  */
 export function isChoicesLevel(path: AstPath<ASTNode>): boolean {
   return (
-    path.getParentNode()?.type === "modification" &&
-    elementModificationName(path.getParentNode(1)) === "choices"
+    path.parent?.type === "modification" &&
+    elementModificationName(path.grandparent) === "choices"
   );
 }
 
@@ -622,7 +584,7 @@ export function printChildrenWithSpaces(
   path: AstPath<ASTNode>,
   print: PrintFn,
 ): Doc[] {
-  const node = path.getValue();
+  const { node } = path;
   const parts: Doc[] = [];
 
   for (let i = 0; i < node.children.length; i++) {

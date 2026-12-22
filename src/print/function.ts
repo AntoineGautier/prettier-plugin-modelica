@@ -25,13 +25,13 @@ import {
   fill,
   ifBreak,
   indentIfBreak,
-  currentSkewGroup,
   isInsideAnnotation,
   isGraphicalPrimitive,
   isInsideChoicesAnnotation,
   isInsideGraphicalPrimitive,
-  printAtPosition,
   printField,
+  withContext,
+  type PrintContext,
   type PrintFn,
 } from "./utils.js";
 
@@ -42,19 +42,15 @@ const ARGUMENT_LISTS = ["arguments", "namedArguments"];
  * Print the arguments of a call, positional then named (MLS 3.7 section A.2.7
  * Expressions, function-arguments).
  *
- * Arguments print in "mid-line" position: even when the call breaks and an
- * argument starts its own line, an if-expression argument reads best with
- * its then/else branches indented past `if`.
+ * Arguments print in the default "mid-line" position: even when the call
+ * breaks and an argument starts its own line, an if-expression argument reads
+ * best with its then/else branches indented past `if`.
  */
 function printCallArguments(path: AstPath<ASTNode>, print: PrintFn): Doc[] {
   return ARGUMENT_LISTS.filter((field) => fieldNode(path.node, field)).flatMap(
     (field) =>
       callField(path, field, (listPath) =>
-        listPath.map(
-          (argumentPath) =>
-            printAtPosition("mid-line", () => print(argumentPath)),
-          "children",
-        ),
+        listPath.map(print, "children"),
       ),
   );
 }
@@ -66,17 +62,19 @@ export function printFunctionCallArgs(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   const { node } = path;
 
   // Reduction expression, e.g. `sum(e for i in 1:n)` (MLS 3.7 section 10.3.4.1
   // Reduction Expressions)
   if (fieldNode(node, "indices")) {
+    const printStart = withContext(print, context);
     return group([
       "(",
-      printField(path, print, "index"),
+      printField(path, printStart, "index"),
       " for ",
-      printField(path, print, "indices"),
+      printField(path, printStart, "indices"),
       ")",
     ]);
   }
@@ -86,7 +84,7 @@ export function printFunctionCallArgs(
   }
 
   if (isInsideAnnotation(path)) {
-    const parent = path.getParentNode();
+    const { parent } = path;
     if (parent && isGraphicalPrimitive(parent)) {
       const args = printCallArguments(path, print);
       // A comment leading the first argument rules out the place next to the
@@ -100,7 +98,7 @@ export function printFunctionCallArgs(
         : printListNextToOpener("(", args, ")");
     }
 
-    const lists = path.map(print, "children");
+    const lists = path.map(withContext(print, context), "children");
     if (lists.length === 1) {
       return group(["(", lists[0], ")"]);
     }
@@ -114,7 +112,7 @@ export function printFunctionCallArgs(
   // without compensation its broken argument list would land flush with the
   // call's own line. indentIfBreak adds the missing level exactly when the
   // ` =` group broke.
-  const skewGroupId = currentSkewGroup();
+  const { skewGroupId } = context;
   const compensateSkew = (d: Doc): Doc =>
     skewGroupId ? indentIfBreak(d, { groupId: skewGroupId }) : d;
 
@@ -157,8 +155,9 @@ export function printArguments(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const args = path.map(print, "children");
+  const args = path.map(withContext(print, context), "children");
 
   if (isInsideChoicesAnnotation(path)) {
     return join([",", line], args);
@@ -197,7 +196,7 @@ export function printNamedArgument(
     "=",
     // The value is glued after `name=`; it indents its own continuation
     // lines, so no indent wrapper is needed here.
-    printAtPosition("mid-line", () => printField(path, print, "expression")),
+    printField(path, print, "expression"),
   ];
 }
 

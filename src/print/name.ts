@@ -5,7 +5,13 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
-import { printField, printOptional, type PrintFn } from "./utils.js";
+import {
+  printField,
+  printOptional,
+  withContext,
+  type PrintContext,
+  type PrintFn,
+} from "./utils.js";
 
 /**
  * Print name node: `IDENT { "." IDENT }`, nested to the left
@@ -29,11 +35,13 @@ export function printComponentReference(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
+  const printStart = withContext(print, context);
   return [
-    printOptional(path, print, "qualifier", (doc) => [doc, "."]),
+    printOptional(path, printStart, "qualifier", (doc) => [doc, "."]),
     printOptional(path, print, "global"),
     printField(path, print, "identifier"),
-    printOptional(path, print, "subscripts"),
+    printOptional(path, printStart, "subscripts"),
   ];
 }

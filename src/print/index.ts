@@ -14,7 +14,9 @@ import { breakOverflowingGroups } from "./multiline-string.js";
 import {
   printChildren,
   printChildrenWithSpaces,
+  withContext,
   type PrintArgs,
+  type PrintContext,
   type PrintFn,
   type PrintHandler,
 } from "./utils.js";
@@ -124,8 +126,8 @@ import {
 } from "./annotation.js";
 
 /** Nodes whose children are printed one after the other, without separator */
-const printConcatenated: PrintHandler = (path, _options, print) =>
-  printChildren(path, print);
+const printConcatenated: PrintHandler = (path, _options, print, context) =>
+  printChildren(path, withContext(print, context));
 
 // Map of node types to handler functions
 const handlers: Record<string, PrintHandler> = {
@@ -266,18 +268,24 @@ export const printModelica = (
   print: PrintFn,
   args?: PrintArgs | number,
 ): Doc => {
-  const node = path.getValue();
+  const { node } = path;
 
   if (!node) {
     return "";
   }
 
+  const { terminator, ...context }: PrintArgs =
+    typeof args === "object" ? args : {};
+
   // Comments attached to the node (see comments.ts). Handlers that have a
   // place for dangling comments print them; the rest are appended here.
-  let doc = appendDanglingComments(path, printNode(path, options, print));
+  let doc = appendDanglingComments(
+    path,
+    printNode(path, options, print, context),
+  );
   // The comments that follow the node come after its terminator
-  if (typeof args === "object" && args.terminator) {
-    doc = [doc, args.terminator];
+  if (terminator) {
+    doc = [doc, terminator];
   }
   const { originalText, printWidth } = options as ParserOptions<ASTNode>;
   const printed = breakAfterCommentedNode(
@@ -294,13 +302,14 @@ function printNode(
   path: AstPath<ASTNode>,
   options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const node = path.getValue();
+  const { node } = path;
 
   // Look up handler for this node type
   const handler = handlers[node.type];
   if (handler) {
-    return handler(path, options, print);
+    return handler(path, options, print, context);
   }
 
   // Default fallback for unhandled node types (keyword and operator tokens

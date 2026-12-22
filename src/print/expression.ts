@@ -16,57 +16,45 @@ import {
   hardline,
   join,
   conditionalGroup,
-  printAtPosition,
   printField,
   printOptional,
   printRepeated,
-  currentPosition,
-  currentSkewGroup,
-  printWithSkewGroup,
   formatBinaryRhs,
+  withContext,
+  type PrintContext,
   type PrintFn,
 } from "./utils.js";
-
-/** Print the child in the given field in "mid-line" position */
-function printMidLine(
-  path: AstPath<ASTNode>,
-  print: PrintFn,
-  field: string,
-): Doc {
-  return printAtPosition("mid-line", () => printField(path, print, field));
-}
 
 /**
  * Print if_expression node
  *
  * The condition and the then/else values are glued after `if `/`then `/`else `
- * so they print in "mid-line" position and indent their own continuation
- * lines. Layout of the then/else branches depends on this expression's own
- * position: at a line start they stay aligned with `if`; mid-line they are
- * indented relative to the line the `if` starts on.
+ * so they print in the default "mid-line" position and indent their own
+ * continuation lines. Layout of the then/else branches depends on this
+ * expression's own position: at a line start they stay aligned with `if`;
+ * mid-line they are indented relative to the line the `if` starts on.
  */
 export function printIfExpression(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   const { node } = path;
-  const position = currentPosition();
+  const { position, skewGroupId } = context;
 
   // The condition stays glued after `if `, so it can still sit on a fluid
-  // binding value's skewed first line: the skew group survives into it, and
+  // binding value's skewed first line: the skew group is passed on, and
   // a parenthesized condition compensates one level for its content (see
-  // currentSkewGroup).
-  const skewGroupId = currentSkewGroup();
-  const printCondition = () => printField(path, print, "condition");
-  const condition = printAtPosition("mid-line", () =>
-    skewGroupId
-      ? printWithSkewGroup(skewGroupId, printCondition)
-      : printCondition(),
+  // PrintContext).
+  const condition = printField(
+    path,
+    withContext(print, { skewGroupId }),
+    "condition",
   );
-  const thenExprDoc = printMidLine(path, print, "thenExpression");
+  const thenExprDoc = printField(path, print, "thenExpression");
   const elseIfClauses = printRepeated(path, print, "elseIfClause");
-  const elseExprDoc = printMidLine(path, print, "elseExpression");
+  const elseExprDoc = printField(path, print, "elseExpression");
 
   // Greedy clause packing: each conditionalGroup state keeps the longest
   // prefix of clauses that fits on the current line, hard-breaks, and lays
@@ -130,10 +118,10 @@ export function printElseIfClause(
   print: PrintFn,
 ): Doc {
   return [
-    group(["elseif ", printMidLine(path, print, "condition")]),
+    group(["elseif ", printField(path, print, "condition")]),
     line,
     "then ",
-    printMidLine(path, print, "expression"),
+    printField(path, print, "expression"),
   ];
 }
 
@@ -144,8 +132,9 @@ export function printRangeExpression(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  return join(":", path.map(print, "children"));
+  return join(":", path.map(withContext(print, context), "children"));
 }
 
 // Operators by precedence (MLS 3.7 section 3.2 Operator Precedence and
@@ -169,10 +158,15 @@ interface OperatorChain {
  * Print the operands of the binary_expression at `path`. An operand that is
  * itself a binary_expression with one of the given operators is replaced by
  * its own operands.
+ *
+ * The first operand gets the context of the chain. The others are glued after
+ * their operator (or start a broken, indented line, which reads best with the
+ * same mid-line layout).
  */
 function printOperatorChain(
   path: AstPath<ASTNode>,
   print: PrintFn,
+  context: PrintContext,
   operators: Set<string>,
 ): OperatorChain {
   const chain: OperatorChain = { operands: [], operandNodes: [], operators: [] };
@@ -193,13 +187,10 @@ function printOperatorChain(
       operandPath.call(visitBinary, "children", 0);
       return;
     }
-    // The first operand keeps this chain's own position; the others are
-    // glued after their operator (or start a broken, indented line, which
-    // reads best with the same mid-line layout).
     chain.operands.push(
       chain.operands.length === 0
-        ? print(operandPath)
-        : printAtPosition("mid-line", () => print(operandPath)),
+        ? print(operandPath, context)
+        : print(operandPath),
     );
     chain.operandNodes.push(operandPath.node);
   };
@@ -234,11 +225,12 @@ export function printBinaryExpression(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   const operator = operatorOf(path.node);
 
   if (LOGICAL_OPERATORS.has(operator)) {
-    return printLogicalChain(path, print, operator);
+    return printLogicalChain(path, print, context, operator);
   }
   // Only same-precedence operators join one flat chain: a multiplicative
   // sub-chain inside an additive chain stays a single operand, so breaks
@@ -246,25 +238,28 @@ export function printBinaryExpression(
   // one level deeper than the +/- continuation lines.
   for (const operators of [ADDITIVE_OPERATORS, MULTIPLICATIVE_OPERATORS]) {
     if (operators.has(operator)) {
-      return printArithmeticChain(path, print, operators);
+      return printArithmeticChain(path, print, context, operators);
     }
   }
 
-  const operand1 = printField(path, print, "operand1");
+  const printStart = withContext(print, context);
+  const operand1 = printField(path, printStart, "operand1");
   // A `//` comment after the first operand ends the line
   const forceBreak = hasTrailingLineComment(fieldNode(path.node, "operand1"));
 
   if (COMPARISON_OPERATORS.has(operator)) {
     // The right-hand side only breaks onto its own (indented) line, so it
     // prints in "line-start" position.
-    const operand2 = printAtPosition("line-start", () =>
-      printField(path, print, "operand2"),
+    const operand2 = printField(
+      path,
+      withContext(print, { position: "line-start" }),
+      "operand2",
     );
     return group([operand1, formatBinaryRhs(operator, operand2, forceBreak)]);
   }
 
   // Exponentiation
-  const operand2 = printField(path, print, "operand2");
+  const operand2 = printField(path, printStart, "operand2");
   return group([
     operand1,
     " ",
@@ -279,9 +274,10 @@ export function printBinaryExpression(
 function printLogicalChain(
   path: AstPath<ASTNode>,
   print: PrintFn,
+  context: PrintContext,
   operator: string,
 ): Doc {
-  const chain = printOperatorChain(path, print, new Set([operator]));
+  const chain = printOperatorChain(path, print, context, new Set([operator]));
   const [first, ...others] = chain.operands;
   return group([
     first,
@@ -296,13 +292,14 @@ function printLogicalChain(
 function printArithmeticChain(
   path: AstPath<ASTNode>,
   print: PrintFn,
+  context: PrintContext,
   chainOperators: Set<string>,
 ): Doc {
   const {
     operands,
     operandNodes,
     operators: ops,
-  } = printOperatorChain(path, print, chainOperators);
+  } = printOperatorChain(path, print, context, chainOperators);
 
   // Each break-before group carries an id so that a hugging operand can
   // be indented exactly when the immediately preceding operand broke
@@ -313,9 +310,9 @@ function printArithmeticChain(
   // indentIfBreak resolves to no indent and the hug keeps the chain's
   // base level — unless the chain tops a fluid binding value, whose
   // first line is skewed two columns right of the state (see
-  // currentSkewGroup): a first-line hug then compensates on the fluid
+  // PrintContext): a first-line hug then compensates on the fluid
   // group instead.
-  const skewGroupId = currentSkewGroup();
+  const { skewGroupId } = context;
   const exprParts: Doc[] = [operands[0]];
   let prevBreakGroupId: symbol | undefined;
 
@@ -382,11 +379,12 @@ export function printUnaryExpression(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   return [
     printField(path, print, "operator"),
     operatorOf(path.node) === "not" ? " " : "",
-    printField(path, print, "operand"),
+    printField(path, withContext(print, context), "operand"),
   ];
 }
 
@@ -397,25 +395,26 @@ export function printUnaryExpression(
  * line sits two columns right of the indentation state (see
  * formatFluidAssignmentRhs) and the content's continuation lines would land
  * flush with the `(`; indentIfBreak adds the missing level exactly when the
- * ` =` group broke. The content prints with the skew cleared (it now
- * compensates here, one level for the whole parenthesis) in its existing
- * "mid-line" position — a defined skew group implies the parenthesis was
- * reached through pass-through prints from the binding value's mid-line
- * context.
+ * ` =` group broke. The content does not get the skew group: it is
+ * compensated here, one level for the whole parenthesis.
  */
 export function printParenthesizedExpression(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const skewGroupId = currentSkewGroup();
-  if (!skewGroupId) {
-    return group(["(", printOptional(path, print, "expressions"), ")"]);
-  }
-  const content = printAtPosition("mid-line", () =>
-    printOptional(path, print, "expressions"),
+  const { position, skewGroupId } = context;
+  const content = printOptional(
+    path,
+    withContext(print, { position }),
+    "expressions",
   );
-  return group(["(", indentIfBreak(content, { groupId: skewGroupId }), ")"]);
+  return group([
+    "(",
+    skewGroupId ? indentIfBreak(content, { groupId: skewGroupId }) : content,
+    ")",
+  ]);
 }
 
 /**
@@ -432,6 +431,7 @@ export function printOutputExpressionList(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   const parts: Doc[] = [];
   path.each((childPath) => {
@@ -442,7 +442,7 @@ export function printOutputExpressionList(
       if (parts.length > 0) {
         parts.push(line);
       }
-      parts.push(print(childPath));
+      parts.push(print(childPath, context));
     }
   }, "children");
   return parts;
@@ -455,6 +455,7 @@ export function printExpressionList(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  return join(", ", path.map(print, "children"));
+  return join(", ", path.map(withContext(print, context), "children"));
 }

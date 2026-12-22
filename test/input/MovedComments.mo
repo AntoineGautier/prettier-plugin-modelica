@@ -9,4 +9,8 @@ y=f(a, // breaks the whole list
 b);
 when a // before then
 then x=1; end when;
+/* Gets a gutter,
+
+  * unless it has one */
+z=1;
 end MovedComments;

@@ -46,8 +46,8 @@ npx tsx src/cli.ts test/data/<Filename>.mo --write --check --verbose
 ```
 
 - `--write` formats in place.
-- `--check` verifies correctness: the formatted output must contain the same tokens as the original (whitespace and comments stripped), so no code is silently dropped or added.
-- `--verbose` shows diffs when something is wrong.
+- `--check` verifies correctness: the formatted output must parse and contain the same code tokens and the same comments as the original, so nothing is silently dropped or added. The contents of HTML documentation are not checked.
+- `--verbose` shows details (sizes, stack trace of an error).
 
 Iterate: inspect output → adjust printer → reformat → repeat until `--check` passes and the output matches the formatting the user specified.
 
@@ -71,7 +71,8 @@ After `--check` passes, read the file and confirm the output is well-formatted M
 
 ```
 src/
-  cli.ts          # CLI entry point & correctness checker
+  cli.ts          # CLI entry point
+  correctness.ts  # correctness check (--check)
   parser.ts       # tree-sitter parser integration
   printer.ts      # printer entry point & HTML embedding
   print/

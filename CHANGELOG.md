@@ -12,8 +12,6 @@
   `usePrettierHTMLFormatter` and `setUsePrettierHTMLFormatter`, and
   `modelica-format` now follows the Prettier configuration of the project.
 
-* drop Node 20 support ([#11](https://github.com/AntoineGautier/prettier-plugin-modelica/issues/11)) ([39a9bca](https://github.com/AntoineGautier/prettier-plugin-modelica/commit/39a9bcaf73cc7ef1afc39df7ae878b726176dede)), closes [#3](https://github.com/AntoineGautier/prettier-plugin-modelica/issues/3) [#4](https://github.com/AntoineGautier/prettier-plugin-modelica/issues/4)
-
 ### Bug Fixes
 
 * compare tokens and comments in the correctness check ([#47](https://github.com/AntoineGautier/prettier-plugin-modelica/issues/47)) ([862b9c4](https://github.com/AntoineGautier/prettier-plugin-modelica/commit/862b9c4f233acabcf2bdf7f12d98ba5dc7bc9c79)), closes [#16](https://github.com/AntoineGautier/prettier-plugin-modelica/issues/16)

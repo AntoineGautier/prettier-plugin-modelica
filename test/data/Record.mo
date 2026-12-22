@@ -13,8 +13,7 @@ record Carrier_50PSW180_52kW_4_50COP_R410A =
   annotation(defaultComponentPrefixes="parameter",
     defaultComponentName="datHeaPum",
     preferredView="info",
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
 <p>Calibrated parameters for Carrier 50PSW180.</p>
 </html>",
       revisions="<html>

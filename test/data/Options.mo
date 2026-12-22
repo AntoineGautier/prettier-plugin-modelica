@@ -2,8 +2,7 @@
 package Options
     model Nested
         parameter Real aParameterWithALongName = 1 "Fits within 100 columns, not within 80";
-    annotation(Documentation(
-        info="<html>
+    annotation(Documentation(info="<html>
     <p>Text</p>
     <ul>
         <li>See
@@ -12,8 +11,7 @@ package Options
     </ul>
     </html>"));
     end Nested;
-annotation(Documentation(
-    info="<html>
+annotation(Documentation(info="<html>
 <ul>
     <li>This item fits within 100 columns, but it does not fit within 80 columns</li>
 </ul>

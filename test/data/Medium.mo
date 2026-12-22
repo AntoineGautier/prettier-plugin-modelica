@@ -85,8 +85,7 @@ package Air
     output Modelica.Units.SI.Density d "Density of antifreeze-water mixture";
   algorithm
     d := polynomialProperty(X_a, T, proCoe.a_d)
-      annotation(Documentation(
-        info="<html>
+      annotation(Documentation(info="<html>
   <p>
     Density of propylene antifreeze-water mixture at specified mass fraction and
     temperature, based on Melinder (2010).
@@ -116,8 +115,7 @@ package Air
     h_is := Modelica.Media.Water.IF97_Utilities.isentropicEnthalpy(
       p=p_downstream, s=specificEntropy(refState), phase=0); // phase 0 means unknown
   annotation(Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>Isentropic enthalpy is computed using the IAPWS-IF97 formulation:</p>
   <ol>
     <li>A medium is in a particular state, <code>refState</code>.</li>
@@ -250,8 +248,7 @@ as required from medium model \"Buildings.Media.Air\".");
     Text(extent={{-152,164},{152,102}},
       textString="%name",
       textColor={0,0,255})}),
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>Model with basic thermodynamic properties.</p>
   <p>
     This model provides equation for the following thermodynamic properties:
@@ -329,8 +326,7 @@ as required from medium model \"Buildings.Media.Air\".");
     d := state.p * dStp / pStp;
   annotation(smoothOrder=5,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   Density is computed from pressure, temperature and composition in the
   thermodynamic state record applying the ideal gas law.
   </html>"));
@@ -342,8 +338,7 @@ as required from medium model \"Buildings.Media.Air\".");
     eta := 4.89493640395e-08 * state.T + 3.88335940547e-06;
   annotation(smoothOrder=99,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>This function returns the dynamic viscosity.</p>
   <h4>Implementation</h4>
   <p>
@@ -421,8 +416,7 @@ as required from medium model \"Buildings.Media.Air\".");
     R_s := dryair.R * (1 - state.X[Water]) + steam.R * state.X[Water];
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   The ideal gas constant for moist air is computed from
   <a href=\"modelica://Modelica.Media.Air.MoistAir.ThermodynamicState\">thermodynamic state</a>
   assuming that all water is in the gas phase.
@@ -435,8 +429,7 @@ as required from medium model \"Buildings.Media.Air\".");
     p := state.p;
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   Pressure is returned from the thermodynamic state record input as a simple
   assignment.
   </html>"));
@@ -448,8 +441,7 @@ as required from medium model \"Buildings.Media.Air\".");
     beta := 0;
   annotation(smoothOrder=5,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function returns the isobaric expansion coefficient at constant
     pressure, which is zero for this medium. The isobaric expansion coefficient
@@ -483,8 +475,7 @@ as required from medium model \"Buildings.Media.Air\".");
     kappa := -1 / state.p;
   annotation(smoothOrder=5,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function returns the isothermal compressibility coefficient. The
     isothermal compressibility is
@@ -532,8 +523,7 @@ as required from medium model \"Buildings.Media.Air\".");
         max(Y[i], Modelica.Constants.eps) * state.p /
           reference_p) for i in 1:2);
   annotation(Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>This function computes the specific entropy.</p>
   <p>The specific entropy of the mixture is obtained from</p>
   <p align=\"center\" style=\"font-style: italic\">
@@ -595,8 +585,7 @@ as required from medium model \"Buildings.Media.Air\".");
   algorithm
     ddpT := dStp / pStp;
   annotation(Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function returns the partial derivative of density with respect to
     pressure at constant temperature.
@@ -618,8 +607,7 @@ as required from medium model \"Buildings.Media.Air\".");
     ddTp := 0;
   annotation(smoothOrder=99,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function computes the derivative of density with respect to temperature
     at constant pressure.
@@ -641,8 +629,7 @@ as required from medium model \"Buildings.Media.Air\".");
     dddX := fill(0, nX);
   annotation(smoothOrder=99,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function returns the partial derivative of density with respect to mass
     fraction. This value is zero because in this medium, density is proportional
@@ -692,8 +679,7 @@ as required from medium model \"Buildings.Media.Air\".");
         p=d * pStp / dStp, T=T, X=cat(1, X, {1 - sum(X)}));
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     The
     <a href=\"modelica://Modelica.Media.Interfaces.PartialMixtureMedium.ThermodynamicState\">thermodynamic state record</a>
@@ -712,8 +698,7 @@ as required from medium model \"Buildings.Media.Air\".");
         p=p, T=temperature_phX(p, h, X), X=cat(1, X, {1 - sum(X)}));
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   The
   <a href=\"modelica://Modelica.Media.Interfaces.PartialMixtureMedium.ThermodynamicState\">
     thermodynamic state record</a> is computed from pressure p, specific
@@ -728,8 +713,7 @@ as required from medium model \"Buildings.Media.Air\".");
       else ThermodynamicState(p=p, T=T, X=cat(1, X, {1 - sum(X)}));
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   The
   <a href=\"modelica://Modelica.Media.Interfaces.PartialMixtureMedium.ThermodynamicState\">
     thermodynamic state record</a> is computed from pressure p, temperature T
@@ -761,8 +745,7 @@ as required from medium model \"Buildings.Media.Air\".");
         specificHeatCapacityCp(setState_pTX(p=p, T=273.15, X=X_int)));
     state := ThermodynamicState(p=p, T=T, X=X_int);
   annotation(Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function returns the thermodynamic state based on pressure, specific
     entropy and mass fraction.
@@ -804,8 +787,7 @@ as required from medium model \"Buildings.Media.Air\".");
   annotation(smoothOrder=5,
     Inline=true,
     inverse(T=temperature_phX(p, h, X)),
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   Specific enthalpy as a function of temperature and species concentration. The
   pressure is input for compatibility with the medium models, but the specific
   enthalpy is independent of the pressure.
@@ -843,8 +825,7 @@ as required from medium model \"Buildings.Media.Air\".");
     h_is := specificEnthalpy(
       setState_psX(p=p_downstream, s=specificEntropy(refState), X=refState.X));
   annotation(Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>
     This function computes the specific enthalpy for an isentropic state change
     from the temperature that corresponds to the state <code>refState</code> to
@@ -875,8 +856,7 @@ as required from medium model \"Buildings.Media.Air\".");
     T := state.T;
   annotation(smoothOrder=2,
     Inline=true,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   Temperature is returned from the thermodynamic state record input as a simple
   assignment.
   </html>"));
@@ -888,8 +868,7 @@ as required from medium model \"Buildings.Media.Air\".");
     MM := 1 / (state.X[Water] / MMX[Water] + (1.0 - state.X[Water]) / MMX[Air]);
   annotation(Inline=true,
     smoothOrder=99,
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>This function returns the molar mass.</p>
   </html>",
       revisions="<html>
@@ -916,8 +895,7 @@ as required from medium model \"Buildings.Media.Air\".");
   annotation(smoothOrder=5,
     Inline=true,
     inverse(h=specificEnthalpy_pTX(p, T, X)),
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   Temperature as a function of specific enthalpy and species concentration. The
   pressure is input for compatibility with the medium models, but the
   temperature is independent of the pressure.
@@ -961,8 +939,7 @@ as required from medium model \"Buildings.Media.Air\".");
     Modelica.Units.SI.SpecificHeatCapacity cv = cp - R
       "Specific heat capacity at constant volume";
   annotation(preferredView="info",
-    Documentation(
-      info="<html>
+    Documentation(info="<html>
   <p>This data record contains the coefficients for perfect gases.</p>
   </html>",
       revisions="<html>
@@ -1066,8 +1043,7 @@ as required from medium model \"Buildings.Media.Air\".");
     der_cv := (steam.cv - dryair.cv) * der_state.X[Water];
   annotation(Inline=true);
   end der_specificHeatCapacityCv;
-annotation(Documentation(
-  info="<html>
+annotation(Documentation(info="<html>
 <p>
   This medium package models moist air using a gas law in which pressure and
   temperature are independent, which often leads to significantly faster and

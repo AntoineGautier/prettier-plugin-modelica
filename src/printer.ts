@@ -9,6 +9,7 @@ import {
   prepareHTMLForPrettier,
   postProcessHTMLFromPrettier,
 } from "./print/html-embed-formatter.js";
+import { formatString } from "./print/multiline-string.js";
 import { isDocumentationHTML, isInsideNamedElement } from "./print/utils.js";
 
 // Re-export the main print function from the modular structure
@@ -72,7 +73,7 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
       );
 
       // Step 4: Return as a Doc (string wrapped in quotes)
-      return `"${finalHtml}"`;
+      return formatString(`"${finalHtml}"`);
     } catch (error) {
       // Malformed HTML: keep this string as written and format the rest of
       // the file. Warn once per distinct error.
@@ -86,7 +87,7 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
             errorMessage,
         );
       }
-      return text;
+      return formatString(text);
     }
   };
 }

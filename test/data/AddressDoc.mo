@@ -3,8 +3,7 @@ model AddressDoc
   Real y;
 equation
   y = time;
-annotation(Documentation(
-  info="<html>
+annotation(Documentation(info="<html>
 <address>
   Author: Some One<br />
   Some Company<br />

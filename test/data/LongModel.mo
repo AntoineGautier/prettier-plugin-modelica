@@ -944,8 +944,7 @@ equation
       thickness=0.5,
       pattern=LinePattern.Dash));
 annotation(defaultComponentName="pla",
-  Documentation(
-    info="<html>
+  Documentation(info="<html>
 <h4>Description</h4>
 <p>
   This template represents an air-to-water heat pump plant with closed-loop

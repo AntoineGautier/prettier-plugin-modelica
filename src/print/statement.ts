@@ -10,6 +10,7 @@ import {
   printClauseList,
   printElseIfBlockClause,
   printElseWhenBlockClause,
+  printFunctionCall,
   printIfBlock,
   printLoopBlock,
   printSection,
@@ -19,9 +20,7 @@ import {
   group,
   indent,
   line,
-  hardline,
-  formatTrailingDescription,
-  printChildren,
+  printTrailingDescription,
   type PrintFn,
 } from "./utils.js";
 
@@ -72,15 +71,9 @@ export function printAssignmentStatement(
         parts.push(" := ");
       }
       parts.push(path.call(print, "children", i));
-    } else if (child.type === "description_string") {
-      parts.push(
-        formatTrailingDescription(path.call(print, "children", i)),
-      );
-    } else if (child.type === "annotation_clause") {
-      parts.push(indent([hardline, path.call(print, "children", i)]));
     }
   }
-  parts.push(";");
+  parts.push(...printTrailingDescription(path, print), ";");
   return group(parts);
 }
 
@@ -88,22 +81,22 @@ export function printAssignmentStatement(
  * Print break_statement node
  */
 export function printBreakStatement(
-  _path: AstPath<ASTNode>,
+  path: AstPath<ASTNode>,
   _options: object,
-  _print: PrintFn,
+  print: PrintFn,
 ): Doc {
-  return "break;";
+  return group(["break", ...printTrailingDescription(path, print), ";"]);
 }
 
 /**
  * Print return_statement node
  */
 export function printReturnStatement(
-  _path: AstPath<ASTNode>,
+  path: AstPath<ASTNode>,
   _options: object,
-  _print: PrintFn,
+  print: PrintFn,
 ): Doc {
-  return "return;";
+  return group(["return", ...printTrailingDescription(path, print), ";"]);
 }
 
 /**
@@ -202,7 +195,7 @@ export function printFunctionApplicationStatement(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return [...printChildren(path, print), ";"];
+  return printFunctionCall(path, print);
 }
 
 /**
@@ -274,6 +267,6 @@ export function printMultipleOutputFunctionApplicationStatement(
     }
   }
 
-  parts.push(";");
+  parts.push(group([...printTrailingDescription(path, print), ";"]));
   return parts;
 }

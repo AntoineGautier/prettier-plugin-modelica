@@ -202,6 +202,18 @@ const INCLUDED_ANONYMOUS_TOKENS = new Set([
   "output",
 ]);
 
+/**
+ * Fields whose token is punctuation but carries meaning, so it has to be in
+ * the AST for the printer to write it back:
+ *
+ * - "global": the leading `.` of a global-scope name (MLS 3.7 section 5.3.3).
+ * - "unspecified": the `:` of `enumeration(:)` (MLS 3.7 section 4.9.5.4
+ *   Unspecified Enumeration).
+ * - "wildcard": the `*` of an unqualified import `import A.B.*;` (MLS 3.7
+ *   section 13.2 Importing Definitions from a Package).
+ */
+const INCLUDED_FIELD_TOKENS = new Set(["global", "unspecified", "wildcard"]);
+
 /** Comment node types. Both are tree-sitter "extras": they can appear anywhere. */
 const COMMENT_TYPES = new Set(["comment", "BLOCK_COMMENT"]);
 
@@ -214,8 +226,7 @@ export function isCommentNode(node: { type: string }): boolean {
  *
  * Includes named children plus specific operator/keyword tokens needed by the printer.
  * Excludes punctuation like '.', ';', '[', ']', '(', ')' etc., except the
- * leading '.' of global-scope names (field "global" on component_reference and
- * type_specifier, Modelica Spec 3.6 section 5.3.3), which carries semantics.
+ * tokens of INCLUDED_FIELD_TOKENS, which carry semantics.
  *
  * Comments are not kept as children: they are collected, in source order,
  * into `comments` and handed to Prettier through the root node, which
@@ -257,7 +268,8 @@ function convertNode(
       if (
         child.isNamed ||
         INCLUDED_ANONYMOUS_TOKENS.has(child.type) ||
-        childFieldName === "global"
+        (childFieldName !== undefined &&
+          INCLUDED_FIELD_TOKENS.has(childFieldName))
       ) {
         const convertedChild = convertNode(child, comments, childFieldName);
         children.push(convertedChild);
@@ -313,6 +325,23 @@ function collectErrorNodes(node: TSNode, found: TSNode[] = []): TSNode[] {
     }
   }
   return found;
+}
+
+/**
+ * Collect the `:=` tokens of modifications, in source order.
+ *
+ * MLS 3.7 section A.2.5 Modification only allows `=` in a modification:
+ *   modification : class-modification [ "=" modification-expression ]
+ *                | "=" modification-expression
+ * The tree-sitter grammar still accepts the `":=" modification-expression`
+ * alternative of earlier versions of the specification, so the rule is
+ * checked here.
+ */
+function collectAssignmentsInModifications(node: TSNode): TSNode[] {
+  return node
+    .descendantsOfType("modification")
+    .flatMap((modification) => modification.children)
+    .filter((child) => child.type === ":=");
 }
 
 /** Shorten a source excerpt for an error message */
@@ -385,16 +414,31 @@ export async function parse(
   const rootNode = convertNode(tree.rootNode, comments);
   rootNode.comments = comments;
   const errorNodes = collectErrorNodes(tree.rootNode);
+  const assignments = collectAssignmentsInModifications(tree.rootNode);
+
+  // The first error in source order, from either list
+  const errors: SyntaxErrorInfo[] = [];
+  if (errorNodes.length > 0) {
+    errors.push(describeErrorNode(errorNodes[0]));
+  }
+  if (assignments.length > 0) {
+    const { startIndex, startPosition } = assignments[0];
+    errors.push({
+      message: 'Syntax error near ":=", a modification uses "="',
+      line: startPosition.row + 1,
+      column: startPosition.column + 1,
+      startIndex,
+    });
+  }
+  errors.sort((a, b) => a.startIndex - b.startIndex);
 
   return {
     rootNode,
-    hasErrors: errorNodes.length > 0,
-    errorCount: errorNodes.filter((node) => node.isError).length,
+    hasErrors: errors.length > 0,
+    errorCount:
+      errorNodes.filter((node) => node.isError).length + assignments.length,
     missingCount: errorNodes.filter((node) => node.isMissing).length,
-    firstError:
-      errorNodes.length > 0
-        ? describeErrorNode(errorNodes[0])
-        : undefined,
+    firstError: errors[0],
   };
 }
 

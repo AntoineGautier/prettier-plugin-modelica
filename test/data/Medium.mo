@@ -35,7 +35,7 @@ package Air
       Modelica.Media.IdealGases.Common.SingleGasesData.H2O.R_s)
     "Steam properties";
   constant Real k_mair = steam.MM / dryair.MM "Ratio of molar weights";
-  constant Modelica.Units.SI.MolarMass [2] MMX = {steam.MM, dryair.MM}
+  constant Modelica.Units.SI.MolarMass[2] MMX = {steam.MM, dryair.MM}
     "Molar masses of components";
   constant AbsolutePressure pStp = reference_p
     "Pressure for which fluid density is defined";
@@ -157,7 +157,7 @@ package Air
     final parameter Boolean standardOrderComponents = true
       "If true, and reducedX = true, the last element of X will be computed from the other ones";
     InputAbsolutePressure p "Absolute pressure of medium";
-    InputMassFraction [1] Xi(
+    InputMassFraction[1] Xi(
       start=reference_X[1:1],
       nominal={0.01},
       each stateSelect=if preferredMediumStates then StateSelect.prefer
@@ -169,7 +169,7 @@ package Air
       stateSelect=if preferredMediumStates then StateSelect.prefer
         else StateSelect.default)
       "Temperature of medium";
-    Modelica.Media.Interfaces.Types.MassFraction [2] X(
+    Modelica.Media.Interfaces.Types.MassFraction[2] X(
       start=reference_X,
       nominal={0.01, 1})
       "Mass fractions (= (component mass)/total mass  m_i/m)";
@@ -522,9 +522,8 @@ as required from medium model \"Buildings.Media.Air\".");
 
   redeclare function extends specificEntropy
     "Return the specific entropy, only valid for phi<1"
-
     protected
-    Modelica.Units.SI.MoleFraction [2] Y "Molar fraction";
+    Modelica.Units.SI.MoleFraction[2] Y "Molar fraction";
   algorithm
     Y := massToMoleFractions(state.X, {steam.MM, dryair.MM});
     s := specificHeatCapacityCp(state) * Modelica.Math.log(
@@ -740,10 +739,9 @@ as required from medium model \"Buildings.Media.Air\".");
 
   redeclare function extends setState_psX
     "Return the thermodynamic state as function of p, s and composition X or Xi"
-
     protected
-    Modelica.Units.SI.MassFraction [2] X_int "Mass fraction";
-    Modelica.Units.SI.MoleFraction [2] Y "Molar fraction";
+    Modelica.Units.SI.MassFraction[2] X_int "Mass fraction";
+    Modelica.Units.SI.MoleFraction[2] Y "Molar fraction";
     Modelica.Units.SI.Temperature T "Temperature";
   algorithm
     if size(X, 1) == nX then
@@ -909,7 +907,7 @@ as required from medium model \"Buildings.Media.Air\".");
     extends Modelica.Icons.Function;
     input AbsolutePressure p "Pressure";
     input SpecificEnthalpy h "specific enthalpy";
-    input MassFraction [:] X "mass fractions of composition";
+    input MassFraction[:] X "mass fractions of composition";
     output Temperature T "temperature";
   algorithm
     T := reference_T +

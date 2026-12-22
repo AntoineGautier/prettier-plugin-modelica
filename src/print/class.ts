@@ -92,17 +92,7 @@ export function printClassPrefixes(
   const node = path.getValue();
   // The node only consists of keywords. Rebuild it from them instead of
   // copying its text, which also spans the comments written in between.
-  const keywords: string[] = [];
-  const syntaxNode = node._syntaxNode;
-  if (syntaxNode) {
-    for (let i = 0; i < syntaxNode.childCount; i++) {
-      const child = syntaxNode.child(i);
-      if (child && !child.isNamed) {
-        keywords.push(child.type);
-      }
-    }
-  }
-  return keywords.length > 0 ? keywords.join(" ") : (node.text ?? "");
+  return node.children.map((child) => child.type).join(" ");
 }
 
 /**

@@ -106,6 +106,8 @@ package Comments
     (a, b) := f(
       x, // x
       y); // end
+    (a, // first output
+      b) := f(x);
     x := sum(
       {1,
         2, // two

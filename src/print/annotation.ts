@@ -25,7 +25,15 @@ export function printDescriptionString(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return printChildren(path, print);
+  // `STRING { "+" STRING }` (MLS 3.7 section A.2.7 Expressions): the
+  // children are the strings and the `+` tokens between them
+  const strings: Doc[] = [];
+  path.each((childPath) => {
+    if (childPath.node.type !== "+") {
+      strings.push(print(childPath));
+    }
+  }, "children");
+  return group(indent(join([" +", line], strings)));
 }
 
 /**
@@ -36,9 +44,12 @@ export function printAnnotationClause(
   _options: object,
   print: PrintFn,
 ): Doc {
-  // Only add semicolon for class-level annotations (parent is long_class_specifier)
+  // The class-level annotation is followed by its own `;` (composition,
+  // MLS 3.7 section A.2.2 Class Definition)
   const parent = path.getParentNode();
-  const isClassLevel = parent?.type === "long_class_specifier";
+  const isClassLevel =
+    parent?.type === "long_class_specifier" ||
+    parent?.type === "extends_class_specifier";
   if (isClassLevel) {
     return ["annotation", ...printChildren(path, print), ";"];
   }
@@ -68,17 +79,12 @@ export function printExternalClause(
           ? indent([hardline, path.call(print, "children", i)])
           : [" ", path.call(print, "children", i)],
       );
+    } else if (child.type === "annotation_clause") {
+      parts.push(indent([hardline, path.call(print, "children", i)]));
     }
-    // annotation_clause is handled separately - don't add semicolon if we have annotation
   }
 
-  // Check if there's an annotation - if so, don't add semicolon here
-  const hasAnnotation = node.children.some(
-    (c) => c.type === "annotation_clause",
-  );
-  if (!hasAnnotation) {
-    parts.push(";");
-  }
+  parts.push(";");
   return parts;
 }
 

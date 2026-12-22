@@ -18,7 +18,6 @@ import {
   formatTrailingDescription,
   isInsideClassModification,
   isInsideChoicesAnnotation,
-  printChildrenWithSpaces,
   type PrintFn,
 } from "./utils.js";
 
@@ -34,42 +33,15 @@ export function printStoredDefinitions(
 }
 
 /**
- * Print stored_definition node
+ * Print stored_definition node: `[ final ] class-definition ";"`
+ * (MLS 3.7 section A.2.1 Stored Definition – Within)
  */
 export function printStoredDefinition(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-
-  let needsSemicolon = false;
-  const classDefChild = node.children.find(
-    (c) => c.type === "class_definition",
-  );
-  if (classDefChild) {
-    const hasShortSpecifier = classDefChild.children.some(
-      (cc) =>
-        cc.type === "short_class_specifier" ||
-        cc.type === "enumeration_class_specifier" ||
-        cc.type === "derivative_class_specifier",
-    );
-    needsSemicolon = hasShortSpecifier;
-  }
-
-  for (let i = 0; i < node.children.length; i++) {
-    if (parts.length > 0) {
-      parts.push(hardline);
-    }
-    parts.push(path.call(print, "children", i));
-  }
-
-  if (needsSemicolon) {
-    parts.push(";");
-  }
-
-  return parts;
+  return [join(" ", path.map(print, "children")), ";"];
 }
 
 /**
@@ -134,59 +106,53 @@ export function printClassPrefixes(
 }
 
 /**
- * Print long_class_specifier node
+ * Print long_class_specifier and extends_class_specifier nodes. Both have
+ * the same body, a composition closed by `end IDENT` (MLS 3.7 section A.2.2
+ * Class Definition, long-class-specifier and composition); they differ only
+ * in their head.
+ *
+ * The `;` that ends the class definition is printed by the enclosing
+ * stored_definition or named_element.
  */
-export function printLongClassSpecifier(
-  path: AstPath<ASTNode>,
-  _options: object,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
+function printClassBody(path: AstPath<ASTNode>, print: PrintFn): Doc {
+  const node = path.node;
   const parts: Doc[] = [];
-  let className = "";
+  let endIdentifier = "";
 
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-
-    if (child.type === "IDENT" && !className) {
-      className = child.text ?? "";
-      parts.push(className);
-    } else if (child.type === "description_string") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "extends_clause") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "element_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (
-      child.type === "public_element_list" ||
-      child.type === "protected_element_list"
-    ) {
-      parts.push(indent([path.call(print, "children", i)]));
-    } else if (
-      child.type === "equation_section" ||
-      child.type === "algorithm_section"
-    ) {
-      parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "annotation_clause") {
-      parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "external_clause") {
-      parts.push(indent([hardline, path.call(print, "children", i)]));
-      // Handle annotation from external_clause - indented +1 relative to external keyword
-      const extAnnotation = child.children.find(
-        (c) => c.type === "annotation_clause",
-      );
-      if (extAnnotation) {
-        const annotationIndex = child.children.indexOf(extAnnotation);
-        parts.push(
-          indent([
-            indent([
-              hardline,
-              path.call(print, "children", i, "children", annotationIndex),
-              ";",
-            ]),
-          ]),
-        );
-      }
+    const printChild = () => path.call(print, "children", i);
+    switch (child.type) {
+      case "extends":
+        parts.push("extends ");
+        break;
+      case "IDENT":
+        if (child.fieldName === "endIdentifier") {
+          endIdentifier = child.text ?? "";
+        } else {
+          parts.push(child.text ?? "");
+        }
+        break;
+      case "class_modification":
+        parts.push(printChild());
+        break;
+      case "description_string":
+      case "element_list":
+        parts.push(indent([line, printChild()]));
+        break;
+      case "public_element_list":
+      case "protected_element_list":
+        // These start with a line break of their own
+        parts.push(indent(printChild()));
+        break;
+      case "equation_section":
+      case "algorithm_section":
+      case "annotation_clause":
+        parts.push(hardline, printChild());
+        break;
+      case "external_clause":
+        parts.push(indent([hardline, printChild()]));
+        break;
     }
   }
 
@@ -196,8 +162,19 @@ export function printLongClassSpecifier(
     parts.push(indent([hardline, dangling]));
   }
 
-  parts.push(hardline, "end ", className, ";");
+  parts.push(hardline, "end ", endIdentifier);
   return group(parts);
+}
+
+/**
+ * Print long_class_specifier node
+ */
+export function printLongClassSpecifier(
+  path: AstPath<ASTNode>,
+  _options: object,
+  print: PrintFn,
+): Doc {
+  return printClassBody(path, print);
 }
 
 /**
@@ -222,9 +199,12 @@ export function printShortClassSpecifier(
       parts.push(child.text ?? "");
     } else if (child.type === "base_prefix") {
       rhsParts.push(path.call(print, "children", i), " ");
-    } else if (child.type === "type_specifier") {
-      rhsParts.push(path.call(print, "children", i));
-    } else if (child.type === "class_modification") {
+    } else if (
+      child.type === "type_specifier" ||
+      // `type TN = T[N]` (MLS 3.7 section 4.6.1 Short Class Definitions)
+      child.type === "array_subscripts" ||
+      child.type === "class_modification"
+    ) {
       rhsParts.push(path.call(print, "children", i));
     } else if (child.type === "description_string") {
       trailingParts.push(
@@ -257,14 +237,44 @@ export function printShortClassSpecifier(
 }
 
 /**
- * Print derivative_class_specifier node
+ * Print derivative_class_specifier node:
+ * `IDENT "=" der "(" type-specifier "," IDENT { "," IDENT } ")" description`
+ * (MLS 3.7 section A.2.2 Class Definition; section 12.7.2 Partial
+ * Derivatives of Functions)
  */
 export function printDerivativeClassSpecifier(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
 ): Doc {
-  return printChildrenWithSpaces(path, print);
+  const node = path.getValue();
+  const parts: Doc[] = [];
+  const derArguments: Doc[] = [];
+  const trailingParts: Doc[] = [];
+
+  for (let i = 0; i < node.children.length; i++) {
+    const child = node.children[i];
+    if (child.fieldName === "identifier") {
+      parts.push(child.text ?? "");
+    } else if (child.type === "type_specifier") {
+      derArguments.push(path.call(print, "children", i));
+    } else if (child.fieldName === "argument") {
+      derArguments.push(child.text ?? "");
+    } else if (
+      child.type === "description_string" ||
+      child.type === "annotation_clause"
+    ) {
+      trailingParts.push(
+        formatTrailingDescription(path.call(print, "children", i)),
+      );
+    }
+  }
+
+  parts.push(
+    formatAssignmentRhs(["der(", join(", ", derArguments), ")"]),
+    ...trailingParts,
+  );
+  return group(parts);
 }
 
 /**
@@ -275,52 +285,14 @@ export function printExtendsClassSpecifier(
   _options: object,
   print: PrintFn,
 ): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  let className = "";
-  let hasAnnotation = false;
-
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    if (child.type === "extends") {
-      parts.push("extends ");
-    } else if (child.type === "IDENT" && !className) {
-      className = child.text ?? "";
-      parts.push(className);
-    } else if (child.type === "IDENT") {
-      // Second IDENT at the end after 'end' keyword - skip
-    } else if (child.type === "class_modification") {
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "description_string") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "element_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "public_element_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "protected_element_list") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "algorithm_section") {
-      parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "equation_section") {
-      parts.push(hardline, path.call(print, "children", i));
-    } else if (child.type === "annotation_clause") {
-      parts.push(hardline, path.call(print, "children", i));
-      hasAnnotation = true;
-    } else if (child.type === "end") {
-      // Skip
-    }
-  }
-
-  if (hasAnnotation) {
-    parts.push(";");
-  }
-
-  parts.push(hardline, "end ", className, ";");
-  return group(parts);
+  return printClassBody(path, print);
 }
 
 /**
- * Print enumeration_class_specifier node
+ * Print enumeration_class_specifier node:
+ * `IDENT "=" enumeration "(" ( [ enum-list ] | ":" ) ")" description`
+ * (MLS 3.7 section A.2.2 Class Definition; `enumeration(:)` is defined in
+ * section 4.9.5.4 Unspecified Enumeration)
  */
 export function printEnumerationClassSpecifier(
   path: AstPath<ASTNode>,
@@ -328,24 +300,32 @@ export function printEnumerationClassSpecifier(
   print: PrintFn,
 ): Doc {
   const node = path.getValue();
-  const parts: Doc[] = [];
+  let name = "";
+  let literals: Doc = "";
+  const trailingParts: Doc[] = [];
 
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
     if (child.type === "IDENT") {
-      parts.push(child.text ?? "");
-      parts.push(" = enumeration(");
+      name = child.text ?? "";
     } else if (child.type === "enum_list") {
-      parts.push(indent([softline, path.call(print, "children", i)]));
-      parts.push(")");
+      literals = indent([softline, path.call(print, "children", i)]);
+    } else if (child.fieldName === "unspecified") {
+      literals = ":";
     } else if (child.type === "description_string") {
-      parts.push(indent([line, path.call(print, "children", i)]));
+      trailingParts.push(indent([line, path.call(print, "children", i)]));
     } else if (child.type === "annotation_clause") {
-      parts.push(hardline, path.call(print, "children", i));
+      trailingParts.push(hardline, path.call(print, "children", i));
     }
   }
 
-  return group(parts);
+  return group([
+    name,
+    " = enumeration(",
+    literals,
+    ")",
+    ...trailingParts,
+  ]);
 }
 
 /**
@@ -381,7 +361,11 @@ export function printEnumerationLiteral(
     const child = node.children[i];
     if (child.type === "IDENT") {
       parts.push(child.text ?? "");
-    } else if (child.type === "description_string") {
+    } else if (
+      // `IDENT description` (MLS 3.7 section A.2.2 Class Definition)
+      child.type === "description_string" ||
+      child.type === "annotation_clause"
+    ) {
       parts.push(" ", path.call(print, "children", i));
     }
   }

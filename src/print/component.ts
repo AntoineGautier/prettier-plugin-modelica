@@ -31,12 +31,15 @@ export function printComponentClause(
     if (!child.isNamed) {
       // Prefix keyword (flow, parameter, input, ...)
       parts.push(child.type, " ");
-    } else if (child.type === "type_specifier") {
-      parts.push(path.call(print, "children", i), " ");
-    } else if (child.type === "component_list") {
+    } else if (
+      // `type-specifier [ array-subscripts ]` (MLS 3.7 section A.2.4
+      // Component Clause)
+      child.type === "type_specifier" ||
+      child.type === "array_subscripts"
+    ) {
       parts.push(path.call(print, "children", i));
-    } else if (child.type === "array_subscripts") {
-      parts.push(path.call(print, "children", i), " ");
+    } else if (child.type === "component_list") {
+      parts.push(" ", path.call(print, "children", i));
     }
   }
   return parts;

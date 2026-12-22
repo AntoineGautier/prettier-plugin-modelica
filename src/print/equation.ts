@@ -10,6 +10,7 @@ import {
   printClauseList,
   printElseIfBlockClause,
   printElseWhenBlockClause,
+  printFunctionCall,
   printIfBlock,
   printLoopBlock,
   printSection,
@@ -20,9 +21,8 @@ import {
   indent,
   hardline,
   join,
-  formatTrailingDescription,
   printAtPosition,
-  printChildren,
+  printTrailingDescription,
   type PrintFn,
 } from "./utils.js";
 
@@ -83,13 +83,9 @@ export function printSimpleEquation(
         result.push(
           printAtPosition("mid-line", () => path.call(print, "children", idx)),
         );
-      } else if (child.type === "description_string") {
-        result.push(
-          formatTrailingDescription(path.call(print, "children", i)),
-        );
       }
     }
-    result.push(";");
+    result.push(...printTrailingDescription(path, print), ";");
     return group(result);
   }
 
@@ -98,13 +94,9 @@ export function printSimpleEquation(
     const child = node.children[i];
     if (child.type === "simple_expression" || child.type === "expression") {
       parts.push(path.call(print, "children", i));
-    } else if (child.type === "description_string") {
-      parts.push(
-        formatTrailingDescription(path.call(print, "children", i)),
-      );
     }
   }
-  parts.push(";");
+  parts.push(...printTrailingDescription(path, print), ";");
   return group(parts);
 }
 
@@ -271,5 +263,5 @@ export function printFunctionApplicationEquation(
   _options: object,
   print: PrintFn,
 ): Doc {
-  return [...printChildren(path, print), ";"];
+  return printFunctionCall(path, print);
 }

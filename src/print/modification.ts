@@ -462,7 +462,12 @@ export function printShortClassDefinition(
     const child = node.children[i];
     if (child.type === "class_prefixes") {
       parts.push(path.call(print, "children", i), " ");
-    } else if (child.type === "short_class_specifier") {
+    } else if (
+      // Either form of short-class-specifier (MLS 3.7 section A.2.2 Class
+      // Definition)
+      child.type === "short_class_specifier" ||
+      child.type === "enumeration_class_specifier"
+    ) {
       parts.push(path.call(print, "children", i));
     }
   }

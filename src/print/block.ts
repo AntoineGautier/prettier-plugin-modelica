@@ -16,7 +16,15 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { printDanglingComments } from "./comments.js";
-import { group, hardline, indent, join, line, type PrintFn } from "./utils.js";
+import {
+  group,
+  hardline,
+  indent,
+  join,
+  line,
+  printTrailingDescription,
+  type PrintFn,
+} from "./utils.js";
 
 const isBodyList = (node: ASTNode): boolean =>
   node.type === "equation_list" || node.type === "statement_list";
@@ -30,6 +38,31 @@ function printKeyword(path: AstPath<ASTNode>, print: PrintFn, i: number): Doc {
 
 function printBody(path: AstPath<ASTNode>, print: PrintFn, i: number): Doc {
   return indent([hardline, path.call(print, "children", i)]);
+}
+
+/**
+ * Print the `end` line of a block, with the description that may follow it
+ * (MLS 3.7 section A.2.6 Equations: some-equation and statement end with a
+ * description)
+ */
+function printEnd(path: AstPath<ASTNode>, print: PrintFn, end: string): Doc {
+  return [hardline, group([end, ...printTrailingDescription(path, print), ";"])];
+}
+
+/**
+ * Print function_application_equation and function_application_statement
+ * nodes: `function-call description` (MLS 3.7 section A.2.6 Equations)
+ */
+export function printFunctionCall(path: AstPath<ASTNode>, print: PrintFn): Doc {
+  const node = path.node;
+  const parts: Doc[] = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const type = node.children[i].type;
+    if (type === "component_reference" || type === "function_call_args") {
+      parts.push(path.call(print, "children", i));
+    }
+  }
+  return group([...parts, ...printTrailingDescription(path, print), ";"]);
 }
 
 /**
@@ -91,7 +124,7 @@ export function printIfBlock(path: AstPath<ASTNode>, print: PrintFn): Doc {
     }
   }
 
-  parts.push(hardline, "end if;");
+  parts.push(printEnd(path, print, "end if"));
   return parts;
 }
 
@@ -145,7 +178,10 @@ function printWhenClause(
 }
 
 export function printWhenBlock(path: AstPath<ASTNode>, print: PrintFn): Doc {
-  return [...printWhenClause(path, print, "when"), hardline, "end when;"];
+  return [
+    ...printWhenClause(path, print, "when"),
+    printEnd(path, print, "end when"),
+  ];
 }
 
 export function printElseWhenBlockClause(
@@ -177,7 +213,7 @@ export function printLoopBlock(
     }
   }
 
-  parts.push(hardline, `end ${keyword};`);
+  parts.push(printEnd(path, print, `end ${keyword}`));
   return parts;
 }
 

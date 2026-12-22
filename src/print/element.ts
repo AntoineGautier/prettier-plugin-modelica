@@ -97,7 +97,12 @@ export function printProtectedElementList(
 }
 
 /**
- * Print named_element node
+ * Print named_element node:
+ * `[ redeclare ] [ final ] [ inner ] [ outer ] ( class-definition |
+ * component-clause | replaceable ( class-definition | component-clause )
+ * [ constraining-clause description ] )` (MLS 3.7 section A.2.2 Class
+ * Definition). The description after a constraining clause applies to the
+ * whole declaration (section 7.3.2.1 Constraining-Clause Annotations).
  */
 export function printNamedElement(
   path: AstPath<ASTNode>,
@@ -106,77 +111,41 @@ export function printNamedElement(
 ): Doc {
   const node = path.getValue();
   const parts: Doc[] = [];
-
-  const hasConstrainingClause = node.children.some(
-    (c) => c.type === "constraining_clause",
-  );
-  const hasDescriptionString = node.children.some(
-    (c) => c.type === "description_string",
-  );
-  const hasAnnotationClause = node.children.some(
-    (c) => c.type === "annotation_clause",
-  );
-
-  const hasShortClassDefinition = node.children.some(
-    (c) =>
-      c.type === "class_definition" &&
-      c.children.some(
-        (cc: ASTNode) =>
-          cc.type === "short_class_specifier" ||
-          cc.type === "enumeration_class_specifier" ||
-          cc.type === "derivative_class_specifier",
-      ),
-  );
+  const tail: Doc[] = [];
 
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-    if (
-      child.type === "final" ||
-      child.type === "replaceable" ||
-      child.type === "redeclare" ||
-      child.type === "inner" ||
-      child.type === "outer"
+    if (!child.isNamed) {
+      // Prefix keyword (redeclare, final, inner, outer, replaceable)
+      parts.push(child.type, " ");
+    } else if (
+      child.type === "component_clause" ||
+      child.type === "class_definition"
     ) {
-      if (parts.length > 0) parts.push(" ");
-      parts.push(child.text ?? "");
-    } else if (child.type === "component_clause") {
-      if (parts.length > 0) parts.push(" ");
       parts.push(path.call(print, "children", i));
-      if (
-        !hasConstrainingClause &&
-        !hasDescriptionString &&
-        !hasAnnotationClause
-      ) {
-        parts.push(";");
-      }
-    } else if (child.type === "class_definition") {
-      if (parts.length > 0) parts.push(" ");
-      parts.push(path.call(print, "children", i));
-    } else if (child.type === "constraining_clause") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "description_string") {
-      parts.push(indent([line, path.call(print, "children", i)]));
-    } else if (child.type === "annotation_clause") {
-      parts.push(indent([line, path.call(print, "children", i)]));
+    } else if (
+      child.type === "constraining_clause" ||
+      child.type === "description_string" ||
+      child.type === "annotation_clause"
+    ) {
+      tail.push(indent([line, path.call(print, "children", i)]));
     }
   }
 
-  if (hasConstrainingClause || hasDescriptionString || hasAnnotationClause) {
-    if (
-      node.children.some((c) => c.type === "component_clause") ||
-      hasShortClassDefinition
-    ) {
-      parts.push(";");
-    }
-  } else if (hasShortClassDefinition) {
-    parts.push(";");
-  }
-  return group(parts);
+  // A class definition spanning several lines ends with `end IDENT`: the
+  // tail goes on that line if it fits
+  return isClassDefinitionElement(node)
+    ? [group(parts), group(tail), ";"]
+    : group([...parts, ...tail, ";"]);
 }
 
 /**
- * Print import_clause node
- * Handles: import name; | import IDENT = name; | import name.*; | import name.{...};
+ * Print import_clause node:
+ * `import ( IDENT "=" name | name [ ".*" | "." ( "*" | "{" import-list "}" ) ] )
+ * description` (MLS 3.7 section A.2.2 Class Definition; the forms are
+ * defined in section 13.2 Importing Definitions from a Package)
+ *
+ * `".*"` and `"." "*"` are the same import: both are written `.*`.
  */
 export function printImportClause(
   path: AstPath<ASTNode>,
@@ -186,50 +155,26 @@ export function printImportClause(
   const node = path.getValue();
   const parts: Doc[] = ["import "];
 
-  // Check if this is an aliased import (import IDENT = name)
-  // by looking for the '=' token in the raw syntax node
-  const syntaxNode = node._syntaxNode;
-  let hasAlias = false;
-  if (syntaxNode) {
-    for (let i = 0; i < syntaxNode.childCount; i++) {
-      const child = syntaxNode.child(i);
-      if (child && child.type === "=") {
-        hasAlias = true;
-        break;
-      }
-    }
-  }
-
-  // Check for trailing elements (description_string, annotation_clause)
-  const hasTrailingElements = node.children.some(
-    (c) => c.type === "description_string" || c.type === "annotation_clause",
-  );
-
-  // Build output based on children
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-    if (child.type === "import") {
-      // Skip - already added "import " above
-      continue;
-    }
-    if (child.type === "description_string" || child.type === "annotation_clause") {
-      // Description string and annotation go on new indented line
+    if (child.fieldName === "alias") {
+      parts.push(child.text ?? "", " = ");
+    } else if (child.type === "name") {
+      parts.push(path.call(print, "children", i));
+    } else if (child.fieldName === "wildcard") {
+      parts.push(".*");
+    } else if (child.type === "import_list") {
+      parts.push(".{", path.call(print, "children", i), "}");
+    } else if (
+      child.type === "description_string" ||
+      child.type === "annotation_clause"
+    ) {
       parts.push(indent([line, path.call(print, "children", i)]));
-      continue;
     }
-    if (i > 0 && node.children[i - 1].type !== "import") {
-      // Add space between non-import children, but insert "= " after IDENT if aliased
-      if (hasAlias && node.children[i - 1].type === "IDENT" && child.type === "name") {
-        parts.push(" = ");
-      } else {
-        parts.push(" ");
-      }
-    }
-    parts.push(path.call(print, "children", i));
   }
 
   parts.push(";");
-  return hasTrailingElements ? group(parts) : parts;
+  return group(parts);
 }
 
 /**

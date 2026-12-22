@@ -225,6 +225,29 @@ export function formatTrailingDescription(
 }
 
 /**
+ * Prints the description (`description-string [ annotation-clause ]`, MLS
+ * 3.7 section A.2.7 Expressions) that ends the current node: every equation
+ * and statement may have one (section A.2.6 Equations). The description
+ * string breaks onto its own line if needed, the annotation always does.
+ * The caller wraps the result in a group.
+ */
+export function printTrailingDescription(
+  path: AstPath<ASTNode>,
+  print: PrintFn,
+): Doc[] {
+  const parts: Doc[] = [];
+  path.each((childPath) => {
+    const type = childPath.node.type;
+    if (type === "description_string") {
+      parts.push(formatTrailingDescription(print(childPath)));
+    } else if (type === "annotation_clause") {
+      parts.push(indent([hardline, print(childPath)]));
+    }
+  }, "children");
+  return parts;
+}
+
+/**
  * Formats a block comment in prettier-style with aligned asterisks.
  */
 export function formatBlockComment(text: string): Doc {

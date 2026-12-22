@@ -10,7 +10,7 @@ HTML documentation is formatted using Prettier's built-in HTML formatter.
 As in the Modelica Language Specification (section 18.5.1), a string is HTML only if it is the value of `info` or `revisions` in the `Documentation` annotation and starts with `<html>` or `<HTML>`; every other string is left as is.
 A documentation string whose HTML cannot be parsed is left as is, with a warning, and the rest of the file is formatted.
 Certain tags are excluded from formatting to preserve their original integration into the document:
-see `DEFAULT_PRESERVED_TAGS` in [src/print/html-formatter.ts](src/print/html-formatter.ts).
+see `DEFAULT_PRESERVED_TAGS` in [src/print/html-embed-formatter.ts](src/print/html-embed-formatter.ts).
 
 ## Installation
 
@@ -63,6 +63,15 @@ prettier --plugin prettier-plugin-modelica path/to/file.mo > formatted.mo
 # CLI equivalent
 npx modelica-format path/to/file.mo -o formatted.mo
 ```
+
+### Configuration
+
+Both Prettier and the CLI read the [Prettier configuration](https://prettier.io/docs/configuration)
+(`.prettierrc`, `.editorconfig`, ...) that applies to the file. The plugin has no options of its own:
+use Prettier's `printWidth`, `tabWidth` and `useTabs`, which also apply to HTML documentation.
+
+To disable the formatting of HTML documentation, set `"embeddedLanguageFormatting": "off"`:
+the HTML is left as is, and the Modelica code is still formatted.
 
 ### Files with syntax errors
 

@@ -1,16 +1,23 @@
 /**
- * HTML embed formatter using Prettier's built-in HTML parser
- * This is an alternative to the manual html-formatter.ts
- * Uses Prettier's embed feature to delegate HTML formatting to the HTML parser
+ * Preparation and post-processing of the HTML documentation that embedHTML
+ * (printer.ts) formats with Prettier's HTML parser
  */
 
-import {
-  DEFAULT_PRESERVED_TAGS,
-  buildPreservedTagPattern,
-} from "./html-formatter.js";
+// Tags are extracted in this order. Nesting in any order is supported: a
+// preserved tag around one extracted earlier holds its placeholder, and
+// blocks are restored in reverse order of extraction.
+const DEFAULT_PRESERVED_TAGS = ["pre", "a", "code", "font"];
 
-export interface HTMLEmbedFormatterOptions {
-  preservedTags?: string[];
+/**
+ * Build a regex matching a preserved block: an opening tag with any
+ * attributes, its (lazy) content, and the matching closing tag.
+ *
+ * The `(?=[\s>])` lookahead forces the whole tag name to match, so a short
+ * preserved tag such as `<a>` cannot prefix-match a longer tag like
+ * `<address>`.
+ */
+function buildPreservedTagPattern(tag: string): RegExp {
+  return new RegExp(`<${tag}(?=[\\s>])([^>]*)>(.*?)<\\/${tag}>`, "gis");
 }
 
 interface PreservedBlock {
@@ -43,19 +50,24 @@ export function prepareHTMLForPrettier(
  * Removes base indent, re-escapes quotes and restores preserved blocks
  * @param html - The formatted HTML string
  * @param preservedBlocks - Blocks that were preserved during formatting
- * @param trimIndent - Whether to trim the 2-space base indent (true for top-level, false for nested in named_element)
+ * @param indentUnit - One indentation level, as used by Prettier to format the HTML
+ * @param trimIndent - Whether to trim the base indent (true for top-level, false for nested in named_element)
  */
 export function postProcessHTMLFromPrettier(
   html: string,
   preservedBlocks: PreservedBlock[],
-  trimIndent: boolean = true,
+  indentUnit: string,
+  trimIndent: boolean,
 ): string {
-  // 1. Remove Prettier's 2-space base indent from each line (only for top-level annotations)
-  const trimmedIndent = trimIndent ? trimBaseIndent(html) : html;
+  // 1. Remove Prettier's base indent from each line (only for top-level annotations)
+  const trimmedIndent = trimIndent ? trimBaseIndent(html, indentUnit) : html;
 
   // 2. Move closing </html> to end of previous line (keep it attached to quote)
   // Only strip indent before </html> for top-level annotations
-  const htmlFixed = attachClosingHtmlTag(trimmedIndent, trimIndent);
+  const htmlFixed = attachClosingHtmlTag(
+    trimmedIndent,
+    trimIndent ? "" : indentUnit,
+  );
 
   // 3. Re-escape quotes
   const reescaped = reescapeQuotes(htmlFixed);
@@ -63,7 +75,7 @@ export function postProcessHTMLFromPrettier(
   // 4. Restore preserved blocks
   const restoredPreserved = restorePreservedBlocks(reescaped, preservedBlocks);
 
-  const final = formatAnchorTags(restoredPreserved);
+  const final = formatAnchorTags(restoredPreserved, indentUnit);
 
   return final;
 }
@@ -72,18 +84,10 @@ export function postProcessHTMLFromPrettier(
  * Normalize closing </html> tag.
  * Prettier puts </html> on its own line with varying indent, and adds trailing newline.
  * @param html - The HTML string
- * @param stripIndent - Whether to strip indent before </html> (true for top-level, false for nested)
+ * @param indent - The indent to put before </html>
  */
-function attachClosingHtmlTag(html: string, stripIndent: boolean = true): string {
-  let result = html;
-
-  if (stripIndent) {
-    // For top-level: remove indent before </html>
-    result = result.replace(/\n\s*<\/html>/i, "\n</html>");
-  } else {
-    // For nested: ensure </html> has consistent 2-space indent
-    result = result.replace(/\n\s*<\/html>/i, "\n  </html>");
-  }
+function attachClosingHtmlTag(html: string, indent: string): string {
+  let result = html.replace(/\n\s*<\/html>/i, `\n${indent}</html>`);
 
   // Remove trailing newline/whitespace after </html>
   result = result.replace(/<\/html>\s*$/i, "</html>");
@@ -96,7 +100,7 @@ function attachClosingHtmlTag(html: string, stripIndent: boolean = true): string
  * - Newline before <a if preceded by non-empty content (preserving indent)
  * - Newline after </a> if followed by whitespace (not punctuation like . , etc.)
  */
-function formatAnchorTags(html: string): string {
+function formatAnchorTags(html: string, indentUnit: string): string {
   const lines = html.split("\n");
   const result: string[] = [];
   let insideAnchor = false;
@@ -119,7 +123,7 @@ function formatAnchorTags(html: string): string {
     // If we're inside an anchor (content line between <a> and </a>), add indent
     if (insideAnchor && !/<a\s/.test(processedLine)) {
       // This is a continuation line inside the anchor - add extra indent
-      processedLine = anchorIndent + "  " + processedLine.trimStart();
+      processedLine = anchorIndent + indentUnit + processedLine.trimStart();
     }
 
     // Check if this line closes the anchor
@@ -147,15 +151,14 @@ function formatAnchorTags(html: string): string {
 }
 
 /**
- * Remove 2-space base indent from each line of HTML content
+ * Remove one indentation level from each line of HTML content
  * Prettier adds a base indentation that we want to remove
  */
-function trimBaseIndent(html: string): string {
+function trimBaseIndent(html: string, indentUnit: string): string {
   const lines = html.split("\n");
   const trimmedLines = lines.map((line) => {
-    // Remove up to 2 leading spaces from each line
-    if (line.startsWith("  ")) {
-      return line.slice(2);
+    if (line.startsWith(indentUnit)) {
+      return line.slice(indentUnit.length);
     }
     return line;
   });
@@ -304,40 +307,4 @@ function deescapeQuotes(html: string): string {
  */
 function reescapeQuotes(html: string): string {
   return html.replace(/"/g, '\\"');
-}
-
-/**
- * Format HTML string using Prettier's format function (synchronous wrapper)
- * This is an alternative approach that doesn't use embed
- * Can be used directly in printer.ts for simpler integration
- */
-export async function formatHTMLStringWithPrettier(
-  html: string,
-  prettierFormat: (text: string, options: any) => Promise<string>,
-  options: any = {},
-): Promise<string> {
-  const preservedTags = options.preservedTags || DEFAULT_PRESERVED_TAGS;
-
-  // 1. Prepare HTML (extract preserved blocks, de-escape)
-  const { processedHtml, preservedBlocks } = prepareHTMLForPrettier(
-    html,
-    preservedTags,
-  );
-
-  try {
-    // 2. Format with Prettier's HTML parser
-    const formatted = await prettierFormat(processedHtml, {
-      parser: "html",
-      printWidth: options.printWidth || 80,
-    });
-
-    // 3. Post-process (re-escape, restore preserved blocks)
-    const final = postProcessHTMLFromPrettier(formatted, preservedBlocks);
-
-    return final;
-  } catch (error) {
-    // If Prettier formatting fails, return original HTML
-    console.error("Prettier HTML formatting failed:", error);
-    return html;
-  }
 }

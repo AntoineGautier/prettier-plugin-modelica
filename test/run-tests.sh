@@ -39,7 +39,8 @@ for file in "$TEST_DIR"/*.mo; do
     filename=$(basename "$file")
 
     # Check that no line has more than +2 spaces compared to previous non-empty line
-    if [ "$INDENT_CHECK" = true ]; then
+    # (Options.mo is formatted with a larger tabWidth, see data/.prettierrc)
+    if [ "$INDENT_CHECK" = true ] && [ "$filename" != "Options.mo" ]; then
         prev_indent=0
         line_num=0
         while IFS= read -r line; do

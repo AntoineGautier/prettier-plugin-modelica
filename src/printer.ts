@@ -5,36 +5,14 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "./parser.js";
-import { DEFAULT_PRESERVED_TAGS } from "./print/html-formatter.js";
-import { isDocumentationHTML, isInsideNamedElement } from "./print/utils.js";
 import {
-  setUsePrettierHTMLFormatter as setTerminalHTMLFormatter,
-  getUsePrettierHTMLFormatter,
-} from "./print/terminal.js";
+  prepareHTMLForPrettier,
+  postProcessHTMLFromPrettier,
+} from "./print/html-embed-formatter.js";
+import { isDocumentationHTML, isInsideNamedElement } from "./print/utils.js";
 
 // Re-export the main print function from the modular structure
 export { printModelica } from "./print/index.js";
-
-// ===========================================
-// HTML Formatter Configuration
-// ===========================================
-
-/**
- * Toggle between embed formatter (Prettier's HTML parser) and builtin formatter.
- * - true: Use Prettier's HTML parser via embed (default, better formatting)
- * - false: Use builtin html-formatter.ts (no embed, simpler but less capable)
- */
-export let usePrettierHTMLFormatter = true;
-
-/**
- * Set whether to use the embed HTML formatter or the builtin formatter.
- * @param useEmbed - true for embed formatter, false for builtin
- */
-export function setUsePrettierHTMLFormatter(useEmbed: boolean): void {
-  usePrettierHTMLFormatter = useEmbed;
-  // Also update the terminal module's copy
-  setTerminalHTMLFormatter(useEmbed);
-}
 
 // Track reported HTML errors to prevent duplication
 const reportedHTMLErrors = new Set<string>();
@@ -44,11 +22,6 @@ const reportedHTMLErrors = new Set<string>();
  * This allows HTML in Modelica annotations to be formatted using Prettier's built-in HTML parser
  */
 export function embedHTML(path: AstPath<ASTNode>, _options: any) {
-  // Skip embed when using builtin formatter
-  if (!getUsePrettierHTMLFormatter()) {
-    return null;
-  }
-
   // Only HTML documentation (MLS 3.7 section 18.5.1): every other string is
   // printed as is by printString
   if (!isDocumentationHTML(path)) {
@@ -76,18 +49,16 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
   ): Promise<Doc | undefined> => {
     try {
       // Step 1: Prepare HTML (extract preserved blocks, de-escape quotes)
-      const { prepareHTMLForPrettier, postProcessHTMLFromPrettier } =
-        await import("./print/html-embed-formatter.js");
-      const { processedHtml, preservedBlocks } = prepareHTMLForPrettier(
-        htmlContent,
-        DEFAULT_PRESERVED_TAGS,
-      );
+      const { processedHtml, preservedBlocks } =
+        prepareHTMLForPrettier(htmlContent);
 
       // Step 2: Format with Prettier's HTML parser
       const prettier = await import("prettier");
       const formattedHtml = await prettier.default.format(processedHtml, {
         parser: "html",
-        printWidth: opts.printWidth || 80,
+        printWidth: opts.printWidth,
+        tabWidth: opts.tabWidth,
+        useTabs: opts.useTabs,
         htmlWhitespaceSensitivity: "css",
       });
 
@@ -96,6 +67,7 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
       const finalHtml = postProcessHTMLFromPrettier(
         formattedHtml,
         preservedBlocks,
+        opts.useTabs ? "\t" : " ".repeat(opts.tabWidth),
         !insideNamedElement,
       );
 

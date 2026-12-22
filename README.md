@@ -62,6 +62,20 @@ prettier --plugin prettier-plugin-modelica path/to/file.mo > formatted.mo
 npx modelica-format path/to/file.mo -o formatted.mo
 ```
 
+### Files with syntax errors
+
+A file that does not parse is not formatted: both Prettier and the CLI report the location of
+the first syntax error and leave the file untouched.
+
+```text
+SyntaxError: Syntax error near "=" (3:7)
+  1 | model M
+  2 | equation
+> 3 |   x = = 1;
+    |       ^
+  4 | end M;
+```
+
 ### Check correctness (the formatter doesn't break code)
 
 ```bash

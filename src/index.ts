@@ -39,6 +39,15 @@ const parsers: Record<string, Parser> = {
   modelica: {
     async parse(text: string): Promise<ASTNode> {
       const result = await parseModelica(text);
+      if (result.firstError) {
+        // Tree-sitter recovers from syntax errors, but printing the recovered
+        // tree would silently drop or alter code: refuse to format instead.
+        // Prettier appends a code frame to the message from `loc`.
+        const { message, line, column } = result.firstError;
+        throw Object.assign(new SyntaxError(`${message} (${line}:${column})`), {
+          loc: { start: { line, column } },
+        });
+      }
       return result.rootNode;
     },
     astFormat: "modelica-ast",

@@ -6,7 +6,7 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "./parser.js";
 import { DEFAULT_PRESERVED_TAGS } from "./print/html-formatter.js";
-import { isInsideAnnotation, isInsideNamedElement, isPartOfStringConcatenation } from "./print/utils.js";
+import { isDocumentationHTML, isInsideNamedElement } from "./print/utils.js";
 import {
   setUsePrettierHTMLFormatter as setTerminalHTMLFormatter,
   getUsePrettierHTMLFormatter,
@@ -49,28 +49,12 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
     return null;
   }
 
-  const node = path.getValue();
-
-  // Only process STRING nodes that contain HTML in annotations
-  if (node.type !== "STRING") {
+  // Only HTML documentation (MLS 3.7 section 18.5.1): every other string is
+  // printed as is by printString
+  if (!isDocumentationHTML(path)) {
     return null;
   }
-
-  const text = node.text ?? "";
-  if (!text.includes("<html>")) {
-    return null;
-  }
-
-  // Check if we're inside an annotation
-  if (!isInsideAnnotation(path)) {
-    return null;
-  }
-
-  // Skip HTML formatting for strings that are part of concatenation (binary_expression)
-  // These strings may have incomplete/unbalanced HTML tags
-  if (isPartOfStringConcatenation(path)) {
-    return null;
-  }
+  const text = path.node.text ?? "";
 
   // Check if we're inside a named_element (nested annotation) vs top-level class annotation
   const insideNamedElement = isInsideNamedElement(path);
@@ -118,24 +102,19 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
       // Step 4: Return as a Doc (string wrapped in quotes)
       return `"${finalHtml}"`;
     } catch (error) {
-      // Write clear error message to stderr (deduplicated)
+      // Malformed HTML: keep this string as written and format the rest of
+      // the file. Warn once per distinct error.
       const errorMessage =
         error instanceof Error ? error.message : String(error);
       const errorKey = `${htmlContent.substring(0, 100)}:${errorMessage.substring(0, 100)}`;
-
-      // Only report each unique error once
       if (!reportedHTMLErrors.has(errorKey)) {
         reportedHTMLErrors.add(errorKey);
-
-        console.error("\n" + "=".repeat(80));
-        console.error("ERROR: HTML formatting failed in Modelica annotation");
-        console.error("=".repeat(80));
-        console.error(errorMessage);
-        console.error("\n" + "=".repeat(80));
+        console.warn(
+          "⚠ HTML documentation left unformatted, it could not be parsed:\n" +
+            errorMessage,
+        );
       }
-
-      // Throw error to stop formatting completely
-      throw new Error(`HTML formatting failed: ${errorMessage}`);
+      return text;
     }
   };
 }

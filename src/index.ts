@@ -3,13 +3,7 @@
  * Uses tree-sitter (via WASM bindings, see parser.ts) for parsing
  */
 
-import type {
-  Parser,
-  Printer,
-  Plugin,
-  SupportLanguage,
-  SupportOption,
-} from "prettier";
+import type { Parser, Printer, Plugin, SupportLanguage } from "prettier";
 import { parse as parseModelica, ASTNode } from "./parser.js";
 import {
   canAttachComment,
@@ -17,12 +11,7 @@ import {
   isBlockComment,
   printComment,
 } from "./print/comments.js";
-import {
-  printModelica,
-  embedHTML,
-  usePrettierHTMLFormatter,
-  setUsePrettierHTMLFormatter,
-} from "./printer.js";
+import { printModelica, embedHTML } from "./printer.js";
 
 // Language definition
 const languages: SupportLanguage[] = [
@@ -80,29 +69,11 @@ const printers: Record<string, Printer<ASTNode>> = {
   },
 };
 
-// Plugin options
-const options: Record<string, SupportOption> = {
-  modelicaIndentSize: {
-    type: "int",
-    category: "Modelica",
-    default: 2,
-    description: "Number of spaces per indentation level for Modelica code.",
-  },
-};
-
 const plugin: Plugin<ASTNode> = {
   languages,
   parsers,
   printers,
-  options,
 };
 
 export default plugin;
-export {
-  languages,
-  parsers,
-  printers,
-  options,
-  usePrettierHTMLFormatter,
-  setUsePrettierHTMLFormatter,
-};
+export { languages, parsers, printers };

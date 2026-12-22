@@ -4,7 +4,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { format } from "prettier";
+import { format, resolveConfig } from "prettier";
 import plugin from "./index.js";
 
 // Helper function to remove whitespace and block comments for content comparison
@@ -421,12 +421,12 @@ export async function formatFile(
   }
 
   try {
+    // Same configuration as Prettier's own CLI (.prettierrc, .editorconfig)
+    const config = await resolveConfig(sourceFile, { editorconfig: true });
     const formatted = await format(sourceCode, {
+      ...config,
       parser: "modelica",
       plugins: [plugin],
-      printWidth: 80,
-      tabWidth: 2,
-      useTabs: false,
     });
 
     const isUnchanged = formatted === sourceCode;

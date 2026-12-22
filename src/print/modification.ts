@@ -23,11 +23,10 @@ import {
   join,
   conditionalGroup,
   formatFluidAssignmentRhs,
-  printAtPosition,
   printField,
   printOptional,
   printPrefixes,
-  printWithSkewGroup,
+  withContext,
   isInsideAnnotation,
   isChoicesLevel,
   isInsideChoicesAnnotation,
@@ -38,9 +37,8 @@ import {
  * Print the `= expression` part of a modification
  */
 function printModificationValue(path: AstPath<ASTNode>, print: PrintFn): Doc {
-  const printValue = () => printField(path, print, "expression");
-  if (path.getParentNode()?.type !== "declaration") {
-    return ["=", printAtPosition("mid-line", printValue)];
+  if (path.parent?.type !== "declaration") {
+    return ["=", printField(path, print, "expression")];
   }
   // Fluid: the value stays glued after ` = ` and breaks naturally inside;
   // ` = ` only breaks when the value's first chunk would overflow the line.
@@ -48,9 +46,7 @@ function printModificationValue(path: AstPath<ASTNode>, print: PrintFn): Doc {
   // skewed indentation state (see formatFluidAssignmentRhs).
   const skewGroupId = Symbol("fluid-assign");
   return formatFluidAssignmentRhs(
-    printAtPosition("mid-line", () =>
-      printWithSkewGroup(skewGroupId, printValue),
-    ),
+    printField(path, withContext(print, { skewGroupId }), "expression"),
     skewGroupId,
   );
 }
@@ -104,7 +100,7 @@ export function printClassModification(
     return printListBelowOpener("(", args, ")");
   }
 
-  const parent = path.getParentNode();
+  const { parent } = path;
   if (parent?.type === "annotation_clause") {
     if (hasLeadingEndOfLineComment(argumentList.children[0])) {
       return printListBelowComment("(", args, ")");
@@ -120,7 +116,7 @@ export function printClassModification(
     // choice redeclare) breaks after the open paren like any class
     // modification; the enclosing choice already provides the indent.
     return parent?.type === "modification" &&
-      path.getParentNode(1)?.type === "declaration"
+      path.grandparent?.type === "declaration"
       ? group(["(", softline, list, ")"])
       : group(["(", indent(list), ")"]);
   }

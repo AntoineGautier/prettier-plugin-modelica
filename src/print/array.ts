@@ -7,7 +7,6 @@ import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import { hasLeadingOwnLineComment, hasTrailingLineComment } from "./comments.js";
 import {
-  callField,
   fieldNode,
   group,
   indent,
@@ -16,12 +15,12 @@ import {
   hardline,
   join,
   indentIfBreak,
-  currentSkewGroup,
   isInsideAnnotation,
   isCoordinateArray,
   isGraphicsArray,
-  printAtPosition,
   printField,
+  withContext,
+  type PrintContext,
   type PrintFn,
 } from "./utils.js";
 
@@ -48,8 +47,9 @@ export function printArrayConstructor(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const args = printField(path, print, "arguments");
+  const args = printField(path, withContext(print, context), "arguments");
   return startsBelowOpener(fieldNode(path.node, "arguments"))
     ? ["{", indent([hardline, args]), "}"]
     : group(["{", args, "}"]);
@@ -62,6 +62,7 @@ export function printArrayArguments(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   const { node } = path;
 
@@ -73,7 +74,7 @@ export function printArrayArguments(
       (isGraphicsArray(path) && !isCoordinateArray(node));
     return join(
       onePerLine ? [",", hardline] : ",",
-      path.map(print, "children"),
+      path.map(withContext(print, context), "children"),
     );
   }
 
@@ -82,7 +83,7 @@ export function printArrayArguments(
   const parts: Doc[] = [];
   path.each((childPath, i) => {
     if (i === 0) {
-      parts.push(print(childPath));
+      parts.push(print(childPath, context));
       return;
     }
     parts.push(
@@ -90,7 +91,7 @@ export function printArrayArguments(
       group([
         // A `//` comment after the previous element ends the line
         hasTrailingLineComment(node.children[i - 1]) ? hardline : line,
-        printAtPosition("mid-line", () => print(childPath)),
+        print(childPath),
       ]),
     );
   }, "children");
@@ -109,8 +110,9 @@ export function printArrayConcatenation(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const rows = path.map(print, "children");
+  const rows = path.map(withContext(print, context), "children");
 
   if (isInsideAnnotation(path)) {
     return group(["[", join("; ", rows), "]"]);
@@ -127,9 +129,9 @@ export function printArrayConcatenation(
 /**
  * Print array_comprehension node
  *
- * The body follows the `{`, so it prints in "mid-line" position: its
- * continuation lines indent relative to the line the `{` starts on. When the
- * comprehension opens the first line of a broken binding value, that line
+ * The body follows the `{`, so it prints in the default "mid-line" position:
+ * its continuation lines indent relative to the line the `{` starts on. When
+ * the comprehension opens the first line of a broken binding value, that line
  * sits two columns right of the indentation state (see
  * formatFluidAssignmentRhs) and the body's continuation lines would land
  * flush with the `{`; indentIfBreak adds the missing level exactly when the
@@ -139,14 +141,13 @@ export function printArrayComprehension(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  const skewGroupId = currentSkewGroup();
+  const { skewGroupId } = context;
   const content: Doc[] = [
-    callField(path, "expression", (bodyPath) =>
-      printAtPosition("mid-line", () => print(bodyPath)),
-    ),
+    printField(path, print, "expression"),
     " for ",
-    printField(path, print, "indices"),
+    printField(path, withContext(print, context), "indices"),
   ];
 
   return [
@@ -163,8 +164,13 @@ export function printArraySubscripts(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  return ["[", join(", ", path.map(print, "children")), "]"];
+  return [
+    "[",
+    join(", ", path.map(withContext(print, context), "children")),
+    "]",
+  ];
 }
 
 /**
@@ -175,8 +181,9 @@ export function printSubscript(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   return fieldNode(path.node, "expression")
-    ? printField(path, print, "expression")
+    ? printField(path, withContext(print, context), "expression")
     : ":";
 }

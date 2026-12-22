@@ -7,15 +7,15 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
-  callField,
   group,
   indent,
   hardline,
   join,
-  printAtPosition,
   printField,
   printOptional,
   printTrailingDescription,
+  withContext,
+  type PrintContext,
   type PrintFn,
 } from "./utils.js";
 
@@ -32,9 +32,7 @@ export function printSimpleEquation(
     " = ",
     // The right-hand side is glued after `lhs = ` and indents its own
     // continuation lines.
-    callField(path, "expression2", (rhsPath) =>
-      printAtPosition("mid-line", () => print(rhsPath)),
-    ),
+    printField(path, print, "expression2"),
     printTrailingDescription(path, print),
   ]);
 }
@@ -67,8 +65,9 @@ export function printForIndices(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
-  return join(", ", path.map(print, "children"));
+  return join(", ", path.map(withContext(print, context), "children"));
 }
 
 /**
@@ -78,9 +77,13 @@ export function printForIndex(
   path: AstPath<ASTNode>,
   _options: object,
   print: PrintFn,
+  context: PrintContext,
 ): Doc {
   return [
     printField(path, print, "identifier"),
-    printOptional(path, print, "expression", (doc) => [" in ", doc]),
+    printOptional(path, withContext(print, context), "expression", (doc) => [
+      " in ",
+      doc,
+    ]),
   ];
 }

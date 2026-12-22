@@ -6,7 +6,9 @@ A [Prettier](https://prettier.io/) plugin for formatting Modelica code.
 
 Uses the [tree-sitter-modelica](https://github.com/OpenModelica/tree-sitter-modelica) grammar for parsing, which generates an abstract syntax tree (AST) that Prettier then formats back into consistently styled source code.
 
-HTML annotations are formatted using Prettier's built-in HTML formatter.
+HTML documentation is formatted using Prettier's built-in HTML formatter.
+As in the Modelica Language Specification (section 18.5.1), a string is HTML only if it is the value of `info` or `revisions` in the `Documentation` annotation and starts with `<html>` or `<HTML>`; every other string is left as is.
+A documentation string whose HTML cannot be parsed is left as is, with a warning, and the rest of the file is formatted.
 Certain tags are excluded from formatting to preserve their original integration into the document:
 see `DEFAULT_PRESERVED_TAGS` in [src/print/html-formatter.ts](src/print/html-formatter.ts).
 

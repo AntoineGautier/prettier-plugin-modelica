@@ -324,31 +324,54 @@ export function isInsideAnnotation(path: AstPath<ASTNode>): boolean {
   return false;
 }
 
+/** Name of the element modified by an element_modification, as written */
+function elementModificationName(node: ASTNode | null): string | null {
+  if (node?.type !== "element_modification") return null;
+  return node.children.find((c) => c.type === "name")?.text ?? null;
+}
+
 /**
- * Check if a STRING node is part of a string concatenation (binary_expression with +)
- * Such strings may have incomplete/unbalanced HTML tags and should not be HTML-formatted
+ * Check if the STRING node at `path` is HTML documentation, per MLS 3.7
+ * section 18.5.1 "Class Description and Revision History": the `info` and
+ * `revisions` annotations of `Documentation` hold a string that "If the string
+ * starts with the tag <html> or <HTML>, the entire string is HTML encoded
+ * [...] Otherwise, the entire string is rendered as is."
+ *
+ * The STRING must be the whole value of `info` or `revisions` (possibly in
+ * parentheses, but not an operand of a concatenation), inside
+ * `Documentation(...)`, which must be an argument of an annotation clause.
  */
-export function isPartOfStringConcatenation(path: AstPath<ASTNode>): boolean {
-  // Walk up the tree: STRING -> string_literal_expression -> literal_expression 
-  // -> primary_expression -> simple_expression -> binary_expression
-  const parent = path.getParentNode();
-  const grandparent = path.getParentNode(1);
-  const greatGrandparent = path.getParentNode(2);
-  
-  if (
-    parent?.type === "string_literal_expression" &&
-    grandparent?.type === "literal_expression" &&
-    greatGrandparent?.type === "primary_expression"
-  ) {
-    const greatGreatGrandparent = path.getParentNode(3);
-    if (greatGreatGrandparent?.type === "simple_expression") {
-      const ggggParent = path.getParentNode(4);
-      if (ggggParent?.type === "binary_expression") {
-        return true;
-      }
-    }
+export function isDocumentationHTML(path: AstPath<ASTNode>): boolean {
+  const node = path.node;
+  const text = node.type === "STRING" ? (node.text ?? "") : "";
+  if (!text.startsWith('"<html>') && !text.startsWith('"<HTML>')) return false;
+
+  // Up to the modification `= expression`, every node must only wrap the
+  // string: a node with other children (an operator and a second operand, a
+  // description string, ...) means the string is not the whole value.
+  let depth = 0;
+  let ancestor = path.getParentNode(depth);
+  while (ancestor && ancestor.type !== "modification") {
+    if (ancestor.children.length !== 1) return false;
+    ancestor = path.getParentNode(++depth);
   }
-  return false;
+  if (!ancestor) return false;
+
+  // modification <- element_modification (info | revisions) <- argument_list
+  // <- class_modification <- modification <- element_modification
+  // (Documentation) <- argument_list <- class_modification <- annotation_clause
+  const at = (offset: number) => path.getParentNode(depth + offset);
+  const field = elementModificationName(at(1));
+  return (
+    (field === "info" || field === "revisions") &&
+    at(2)?.type === "argument_list" &&
+    at(3)?.type === "class_modification" &&
+    at(4)?.type === "modification" &&
+    elementModificationName(at(5)) === "Documentation" &&
+    at(6)?.type === "argument_list" &&
+    at(7)?.type === "class_modification" &&
+    at(8)?.type === "annotation_clause"
+  );
 }
 
 /**

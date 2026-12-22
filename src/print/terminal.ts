@@ -6,7 +6,7 @@
 
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
-import { isInsideAnnotation, isPartOfStringConcatenation, type PrintFn } from "./utils.js";
+import { isDocumentationHTML, type PrintFn } from "./utils.js";
 import { formatHTMLString, DEFAULT_PRESERVED_TAGS } from "./html-formatter.js";
 
 // HTML formatter toggle - will be set from printer.ts
@@ -58,7 +58,9 @@ export function printUnsignedReal(
 
 /**
  * Print STRING node
- * Handles HTML content in annotations specially
+ * HTML documentation (MLS 3.7 section 18.5.1) is formatted here by the builtin
+ * formatter, or by embedHTML (printer.ts) with Prettier's HTML parser.
+ * Every other string is printed as is.
  */
 export function printString(
   path: AstPath<ASTNode>,
@@ -68,36 +70,20 @@ export function printString(
   const node = path.getValue();
   const text = node.text ?? "";
 
-  // Check if this is HTML documentation in an annotation
-  const inAnnotation = isInsideAnnotation(path);
-  if (inAnnotation && text.includes("<html>")) {
-    // Skip HTML formatting for concatenated strings (may have incomplete HTML)
-    if (isPartOfStringConcatenation(path)) {
-      console.warn("⚠ Skipping HTML formatting for concatenated string (may have incomplete HTML tags)");
-      return text;
-    }
-    
-    if (usePrettierHTMLFormatter) {
-      // HTML formatting is handled by embedHTML - if we reach here with HTML content,
-      // it means the embed formatter failed and Prettier fell back to print.
-      throw new Error(
-        "HTML formatting failed: embed formatter error (see above for details)",
-      );
-    } else {
-      // Use builtin formatter (no embed)
-      const match = text.match(/^"(.*)"$/s);
-      if (match) {
-        const htmlContent = match[1];
-        const formatted = formatHTMLString(htmlContent, {
-          maxWidth: 80,
-          baseIndent: "",
-          removeEmptyLines: true,
-          preservedTags: DEFAULT_PRESERVED_TAGS,
-        });
-        return `"${formatted}"`;
-      }
-    }
+  // With the embed formatter, embedHTML has already printed the string
+  if (usePrettierHTMLFormatter || !isDocumentationHTML(path)) {
+    return text;
   }
 
-  return text;
+  const match = text.match(/^"(.*)"$/s);
+  if (!match) {
+    return text;
+  }
+  const formatted = formatHTMLString(match[1], {
+    maxWidth: 80,
+    baseIndent: "",
+    removeEmptyLines: true,
+    preservedTags: DEFAULT_PRESERVED_TAGS,
+  });
+  return `"${formatted}"`;
 }

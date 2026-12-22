@@ -21,5 +21,9 @@ annotation(Documentation(info="<html>
   <a href=\"#Ref\">
     Ref</a>.
 </p>
+<pre>
+link in   <a href=\"#Ref\">preformatted
+text</a>
+</pre>
 </html>"));
 end PreservedHTML;

@@ -24,6 +24,7 @@ function buildPreservedTagPattern(tag: string): RegExp {
 }
 
 interface PreservedBlock {
+  tag: string;
   placeholder: string;
   content: string;
 }
@@ -80,12 +81,18 @@ export function postProcessHTMLFromPrettier(
   // 3. Re-escape quotes
   const reescaped = reescapeQuotes(htmlFixed);
 
-  // 4. Restore preserved blocks
-  const restoredPreserved = restorePreservedBlocks(reescaped, preservedBlocks);
-
-  const final = formatAnchorTags(restoredPreserved, indentUnit);
-
-  return final;
+  // 4. Restore preserved blocks. The white-space of <pre> is rendered: its
+  // blocks, which are extracted first, are restored after the links are laid
+  // out so that the ones they contain are left as is.
+  const isPre = (block: PreservedBlock) => block.tag === "pre";
+  const restored = restorePreservedBlocks(
+    reescaped,
+    preservedBlocks.filter((block) => !isPre(block)),
+  );
+  return restorePreservedBlocks(
+    formatAnchorTags(restored, indentUnit),
+    preservedBlocks.filter(isPre),
+  );
 }
 
 /**
@@ -233,7 +240,7 @@ function extractPreservedBlocks(
       const measured =
         tag === "a" ? match.replace(/\n\s*/g, lineStart) : match;
       const placeholder = generatePlaceholder(measured, blockIndex);
-      preservedBlocks.push({ placeholder, content: match });
+      preservedBlocks.push({ tag, placeholder, content: match });
       blockIndex++;
       return placeholder;
     });

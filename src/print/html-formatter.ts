@@ -10,8 +10,9 @@ export interface HTMLFormatterOptions {
   preservedTags?: string[];
 }
 
-// Order matters: outer tags must come before inner tags they may contain
-// e.g., <a> can contain <code>, so "a" must be processed before "code"
+// Tags are extracted in this order. Nesting in any order is supported: a
+// preserved tag around one extracted earlier holds its placeholder, and
+// blocks are restored in reverse order of extraction.
 export const DEFAULT_PRESERVED_TAGS = ["pre", "a", "code", "font"];
 
 /**
@@ -197,9 +198,11 @@ function normalizeHTMLWhitespace(
   // Normalize all whitespace - remove newlines and collapse spaces
   processed = processed.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ");
 
-  // Restore preserved blocks
-  for (const block of preservedBlocks) {
-    processed = processed.replace(block.placeholder, block.content);
+  // Restore preserved blocks in reverse order of extraction, so that a block
+  // nested in a later one is restored once the outer block is back in place.
+  // The function replacer keeps `$` sequences in the content literal.
+  for (const block of [...preservedBlocks].reverse()) {
+    processed = processed.replace(block.placeholder, () => block.content);
   }
 
   return processed;

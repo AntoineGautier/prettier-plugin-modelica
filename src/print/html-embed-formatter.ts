@@ -259,13 +259,19 @@ function extractPreservedBlocks(
 /**
  * Restore preserved blocks by replacing placeholders with original content
  * Uses regex to match placeholders that may have been reformatted (whitespace changes)
+ *
+ * Blocks are restored in reverse order of extraction: a block extracted later
+ * may contain the placeholder of a block extracted earlier (e.g. `<font>`
+ * around `<code>`), which only appears once the outer block is restored.
+ * The content is inserted through a function replacer so that `$` sequences
+ * in it are not interpreted as replacement patterns.
  */
 function restorePreservedBlocks(
   html: string,
   preservedBlocks: PreservedBlock[],
 ): string {
   let result = html;
-  for (const block of preservedBlocks) {
+  for (const block of [...preservedBlocks].reverse()) {
     // Extract the index from the placeholder to build a flexible regex
     // Placeholder format: ___PSBL{index}_ followed by underscores/newlines and ending with ###
     const indexMatch = block.placeholder.match(/___PSBL(\d+)_/);
@@ -275,10 +281,10 @@ function restorePreservedBlocks(
       // The ### suffix is unique and won't be confused with the ___ prefix of another placeholder
       // Include \s to handle cases where Prettier replaces newlines with spaces
       const pattern = new RegExp(`___PSBL${index}_[_\\s]*###`, "g");
-      result = result.replace(pattern, block.content);
+      result = result.replace(pattern, () => block.content);
     } else {
       // Fallback to exact match
-      result = result.replace(block.placeholder, block.content);
+      result = result.replace(block.placeholder, () => block.content);
     }
   }
   return result;

@@ -16,26 +16,10 @@ import {
 } from "./utils.js";
 
 /**
- * Helper to find the start of a comment block that precedes a class definition
- */
-function findCommentBlockStart(
-  children: ASTNode[],
-  classDefIndex: number,
-): number {
-  let firstCommentIndex = -1;
-  for (let j = classDefIndex - 1; j >= 0; j--) {
-    const c = children[j];
-    if (c.type === "comment" || c.type === "BLOCK_COMMENT") {
-      firstCommentIndex = j;
-    } else {
-      break;
-    }
-  }
-  return firstCommentIndex;
-}
-
-/**
  * Build element list with blank lines around class definitions
+ *
+ * Comments are attached to the elements (see comments.ts): the ones leading
+ * a class definition are printed with it, i.e. below the blank line.
  */
 function buildElementList(
   node: ASTNode,
@@ -51,14 +35,7 @@ function buildElementList(
     const prevChild = i > 0 ? node.children[i - 1] : null;
     const prevIsClassDef = prevChild ? isClassDefinitionElement(prevChild) : false;
 
-    if (isClassDef && i > 0) {
-      const commentBlockStart = findCommentBlockStart(node.children, i);
-      if (commentBlockStart > 0) {
-        blankLineBefore.add(commentBlockStart);
-      } else if (commentBlockStart === -1) {
-        blankLineBefore.add(i);
-      }
-    } else if (prevIsClassDef && i > 0) {
+    if (i > 0 && (isClassDef || prevIsClassDef)) {
       blankLineBefore.add(i);
     }
   }

@@ -114,9 +114,7 @@ package Air
     "Isentropic enthalpy"
   algorithm
     h_is := Modelica.Media.Water.IF97_Utilities.isentropicEnthalpy(
-      p=p_downstream,
-      s=specificEntropy(refState),
-      phase=0); // phase 0 means unknown
+      p=p_downstream, s=specificEntropy(refState), phase=0); // phase 0 means unknown
   annotation(Inline=true,
     Documentation(
       info="<html>

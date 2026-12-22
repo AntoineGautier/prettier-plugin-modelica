@@ -147,9 +147,14 @@ export function currentSkewGroup(): symbol | undefined {
 /**
  * Formats the right-hand side of a binary operator with line-break behavior.
  * Pattern: ` <op> value` where the value breaks onto an indented line.
+ * `forceBreak` is for a left-hand side that ends its line (`//` comment).
  */
-export function formatBinaryRhs(operator: string, rhsDoc: Doc): Doc {
-  return [" ", operator, indent(group([line, rhsDoc]))];
+export function formatBinaryRhs(
+  operator: string,
+  rhsDoc: Doc,
+  forceBreak: boolean = false,
+): Doc {
+  return [" ", operator, indent(group([forceBreak ? hardline : line, rhsDoc]))];
 }
 
 // ===========================================
@@ -499,46 +504,6 @@ export function isClassDefinitionElement(node: ASTNode): boolean {
 }
 
 /**
- * Check if a child node is a comment (line or block)
- */
-export function isComment(node: ASTNode): boolean {
-  return node.type === "comment" || node.type === "BLOCK_COMMENT";
-}
-
-/**
- * Check if two nodes are on the same line
- */
-export function onSameLine(a: ASTNode, b: ASTNode): boolean {
-  return a.range.start.row === b.range.start.row;
-}
-
-/**
- * Print list children joined by hardlines, keeping a comment on the same
- * line as the preceding sibling when it appeared there in the source.
- * Used for equation_list and statement_list, where a trailing comment
- * after `;` is parsed as a sibling of the equation/statement it follows.
- */
-export function printListWithInlineComments(
-  path: AstPath<ASTNode>,
-  print: PrintFn,
-): Doc {
-  const node = path.getValue();
-  const parts: Doc[] = [];
-  for (let i = 0; i < node.children.length; i++) {
-    const child = node.children[i];
-    const inline =
-      i > 0 &&
-      isComment(child) &&
-      child.range.start.row === node.children[i - 1].range.end.row;
-    if (i > 0) {
-      parts.push(inline ? " " : hardline);
-    }
-    parts.push(path.call(print, "children", i));
-  }
-  return parts;
-}
-
-/**
  * Get the name of a function application or element modification
  */
 export function getAnnotationElementName(node: ASTNode): string | null {
@@ -605,35 +570,6 @@ export function printChildrenWithSpaces(
   }
 
   return parts;
-}
-
-/**
- * Extract prefix keywords (parameter, constant, final, etc.) from component_clause
- */
-export function extractComponentClausePrefix(node: ASTNode): string {
-  const text = node.text ?? "";
-  const typeSpec = node.children.find((c) => c.type === "type_specifier");
-  if (!typeSpec) return "";
-
-  const startRow = node.range.start.row;
-  const startCol = node.range.start.column;
-  const typeStartRow = typeSpec.range.start.row;
-  const typeStartCol = typeSpec.range.start.column;
-
-  if (startRow === typeStartRow && startCol === typeStartCol) {
-    return "";
-  }
-
-  const lines = text.split("\n");
-  let prefixText = "";
-
-  if (startRow === typeStartRow) {
-    prefixText = lines[0].substring(0, typeStartCol - startCol).trim();
-  } else {
-    prefixText = lines[0].trim();
-  }
-
-  return prefixText;
 }
 
 /**

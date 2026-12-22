@@ -10,7 +10,6 @@ import {
   indent,
   line,
   join,
-  extractComponentClausePrefix,
   formatTrailingDescription,
   isInsideChoicesAnnotation,
   type PrintFn,
@@ -27,14 +26,12 @@ export function printComponentClause(
   const node = path.getValue();
   const parts: Doc[] = [];
 
-  const prefix = extractComponentClausePrefix(node);
-  if (prefix) {
-    parts.push(prefix, " ");
-  }
-
   for (let i = 0; i < node.children.length; i++) {
     const child = node.children[i];
-    if (child.type === "type_specifier") {
+    if (!child.isNamed) {
+      // Prefix keyword (flow, parameter, input, ...)
+      parts.push(child.type, " ");
+    } else if (child.type === "type_specifier") {
       parts.push(path.call(print, "children", i), " ");
     } else if (child.type === "component_list") {
       parts.push(path.call(print, "children", i));
@@ -88,8 +85,6 @@ export function printComponentDeclaration(
       );
     } else if (child.type === "annotation_clause") {
       parts.push(formatTrailingDescription(path.call(print, "children", i), false, true));
-    } else if (child.type === "comment") {
-      parts.push(" ", path.call(print, "children", i));
     }
   }
   return group(parts);

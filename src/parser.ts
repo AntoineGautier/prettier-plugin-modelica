@@ -58,10 +58,52 @@ export interface ASTNode {
   type: string;
   text?: string;
   range: Range;
+  /** Offsets into the source text, used by Prettier (locStart/locEnd) */
+  startIndex: number;
+  endIndex: number;
   children: ASTNode[];
   isError: boolean;
   isMissing: boolean;
+  /** False for anonymous tokens (keywords, operators) kept in `children` */
+  isNamed: boolean;
   fieldName?: string;
+  /**
+   * On the root node: every comment of the file in source order, as Prettier
+   * expects. Prettier then moves each comment onto the node it attaches it
+   * to, together with the `leading`/`trailing`/`printed` flags below.
+   */
+  comments?: ASTNode[];
+  /** Comment nodes only: raw text (Prettier reads it for error messages) */
+  value?: string;
+  /**
+   * Comment nodes only: where the comment sits in the syntax tree, i.e. the
+   * type of the node it is a child of and of the siblings right before and
+   * after it (punctuation and keywords included, other comments skipped;
+   * undefined for a first or last child).
+   */
+  syntaxParentType?: string;
+  syntaxPreviousSiblingType?: string;
+  syntaxNextSiblingType?: string;
+  /**
+   * For comments: the named child of the same syntax node that precedes the
+   * comment, i.e. the outermost node that ends in front of the comment.
+   * `commentsAfter` is the reverse link.
+   */
+  syntaxPreviousNode?: ASTNode;
+  commentsAfter?: ASTNode[];
+  /** For comments: the line has to break after `syntaxPreviousNode` */
+  breakAfterPreviousNode?: boolean;
+  /**
+   * For comments: set by the comment handlers (see print/comments.ts).
+   * `sameLine`: print at the end of the line instead of on its own line.
+   * `beforeCloser`: print on its own line, above a closing bracket.
+   */
+  sameLine?: boolean;
+  beforeCloser?: boolean;
+  leading?: boolean;
+  trailing?: boolean;
+  printed?: boolean;
+  placement?: "ownLine" | "endOfLine" | "remaining";
   /** Raw tree-sitter Node for advanced use cases (e.g., accessing anonymous children) */
   _syntaxNode?: TSNode;
 }
@@ -123,17 +165,35 @@ const INCLUDED_ANONYMOUS_TOKENS = new Set([
   "encapsulated",
   // Constraining clause keyword
   "constrainedby",
-  // Control flow keywords (for comment attachment in equations/statements)
+  // Control flow keywords. Besides marking the clauses, they anchor the
+  // comments that follow them on the same line (see print/comments.ts).
   // Note: if/elseif/when/elsewhen excluded - they would break if_expression handling
   "else",
   "then",
+  "loop",
   // Class specifier keywords (children of extends_class_specifier)
   "extends",
   "end",
   // Iterator/comprehension keywords (children of function_call_args for sum/product/etc.)
   "for",
   "in",
+  // Component prefixes (children of component_clause; "input"/"output" are
+  // also the only content of base_prefix)
+  "flow",
+  "stream",
+  "constant",
+  "discrete",
+  "parameter",
+  "input",
+  "output",
 ]);
+
+/** Comment node types. Both are tree-sitter "extras": they can appear anywhere. */
+const COMMENT_TYPES = new Set(["comment", "BLOCK_COMMENT"]);
+
+export function isCommentNode(node: { type: string }): boolean {
+  return COMMENT_TYPES.has(node.type);
+}
 
 /**
  * Convert a tree-sitter Node to our ASTNode interface
@@ -142,14 +202,42 @@ const INCLUDED_ANONYMOUS_TOKENS = new Set([
  * Excludes punctuation like '.', ';', '[', ']', '(', ')' etc., except the
  * leading '.' of global-scope names (field "global" on component_reference and
  * type_specifier, Modelica Spec 3.6 section 5.3.3), which carries semantics.
+ *
+ * Comments are not kept as children: they are collected, in source order,
+ * into `comments` and handed to Prettier through the root node, which
+ * attaches each of them to a node and prints it (see print/comments.ts).
  */
-function convertNode(node: TSNode, fieldName?: string): ASTNode {
+function convertNode(
+  node: TSNode,
+  comments: ASTNode[],
+  fieldName?: string,
+): ASTNode {
   const children: ASTNode[] = [];
 
   // Include named children and specific anonymous tokens (operators, keywords)
+  let previousSiblingType: string | undefined;
+  let previousNamedChild: ASTNode | undefined;
+  const pendingComments: ASTNode[] = [];
   for (let i = 0; i < node.childCount; i++) {
     const child = node.child(i);
     if (child) {
+      if (isCommentNode(child)) {
+        const comment = convertNode(child, comments);
+        comment.syntaxParentType = node.type;
+        comment.syntaxPreviousSiblingType = previousSiblingType;
+        if (previousNamedChild) {
+          comment.syntaxPreviousNode = previousNamedChild;
+          (previousNamedChild.commentsAfter ??= []).push(comment);
+        }
+        comments.push(comment);
+        pendingComments.push(comment);
+        continue;
+      }
+      previousSiblingType = child.type;
+      for (const comment of pendingComments) {
+        comment.syntaxNextSiblingType = child.type;
+      }
+      pendingComments.length = 0;
       const childFieldName = node.fieldNameForChild(i) || undefined;
       // Include if named OR if it's a needed anonymous token
       if (
@@ -157,14 +245,19 @@ function convertNode(node: TSNode, fieldName?: string): ASTNode {
         INCLUDED_ANONYMOUS_TOKENS.has(child.type) ||
         childFieldName === "global"
       ) {
-        children.push(convertNode(child, childFieldName));
+        const convertedChild = convertNode(child, comments, childFieldName);
+        children.push(convertedChild);
+        if (child.isNamed) {
+          previousNamedChild = convertedChild;
+        }
       }
     }
   }
 
-  return {
+  const text = node.text;
+  const converted: ASTNode = {
     type: node.type,
-    text: node.text,
+    text,
     range: {
       start: {
         row: node.startPosition.row,
@@ -175,12 +268,19 @@ function convertNode(node: TSNode, fieldName?: string): ASTNode {
         column: node.endPosition.column,
       },
     },
+    startIndex: node.startIndex,
+    endIndex: node.endIndex,
     children,
     isError: node.type === "ERROR",
     isMissing: node.isMissing,
+    isNamed: node.isNamed,
     fieldName,
     _syntaxNode: node,
   };
+  if (isCommentNode(node)) {
+    converted.value = text;
+  }
+  return converted;
 }
 
 /**
@@ -230,7 +330,9 @@ export async function parse(
     );
   }
 
-  const rootNode = convertNode(tree.rootNode);
+  const comments: ASTNode[] = [];
+  const rootNode = convertNode(tree.rootNode, comments);
+  rootNode.comments = comments;
   const { errorCount, missingCount } = countErrors(rootNode);
 
   return {

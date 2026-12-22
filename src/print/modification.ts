@@ -6,6 +6,11 @@
 import type { AstPath, Doc } from "prettier";
 import type { ASTNode } from "../parser.js";
 import {
+  hasLeadingOwnLineComment,
+  hasTrailingLineComment,
+  printListBelowOpener,
+} from "./comments.js";
+import {
   group,
   indent,
   line,
@@ -95,6 +100,22 @@ export function printClassModification(
   if (inAnnotation) {
     const parent = path.getParentNode();
     const isTopLevelAnnotation = parent?.type === "annotation_clause";
+
+    // The annotation layouts keep the first argument next to the opening
+    // parenthesis, which a comment leading that argument rules out.
+    const firstArgList = node.children[0];
+    if (
+      firstArgList.type === "argument_list" &&
+      hasLeadingOwnLineComment(firstArgList.children[0])
+    ) {
+      return printListBelowOpener(
+        "(",
+        firstArgList.children.map((_, i) =>
+          path.call(print, "children", 0, "children", i),
+        ),
+        ")",
+      );
+    }
 
     if (isTopLevelAnnotation) {
       const argListNode = node.children.find(
@@ -270,10 +291,15 @@ export function printArgumentList(
       return join([",", line], args);
     }
 
+    const children = path.getValue().children;
     const fillItems: Doc[] = [];
     for (let i = 0; i < args.length; i++) {
       if (i > 0) {
-        fillItems.push([",", line]);
+        // A `//` comment after the previous argument ends the line
+        fillItems.push([
+          ",",
+          hasTrailingLineComment(children[i - 1]) ? hardline : line,
+        ]);
       }
       fillItems.push(args[i]);
     }

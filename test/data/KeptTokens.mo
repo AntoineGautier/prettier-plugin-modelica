@@ -18,6 +18,8 @@ final package KeptTokens
   end N constrainedby Base "Constrained";
 
   model M
+    flow input Real y;
+    Real[3] v;
     Real x "Description" + " in two parts";
     C c(
       redeclare type T = enumeration(

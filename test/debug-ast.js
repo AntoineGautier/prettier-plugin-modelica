@@ -1,18 +1,23 @@
 #!/usr/bin/env node
 /**
  * Debug script to parse Modelica code and show AST structure
- * Usage: node debug-ast.js <file.mo> [--start LINE] [--end LINE]
+ * Usage: node test/debug-ast.js <file.mo> [--start LINE] [--end LINE]
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
-import Parser from 'tree-sitter';
-import Modelica from 'tree-sitter-modelica';
+import { fileURLToPath } from 'url';
+import { Language, Parser } from 'web-tree-sitter';
+
+// Same grammar as src/parser.ts, copied there by `npm run setup`
+const WASM_PATH = fileURLToPath(
+  new URL('../src/tree-sitter-modelica.wasm', import.meta.url),
+);
 
 const args = process.argv.slice(2);
 
 if (args.length === 0 || args.includes('--help')) {
-  console.log('Usage: node debug-ast.js <file.mo> [--start LINE] [--end LINE]');
+  console.log('Usage: node test/debug-ast.js <file.mo> [--start LINE] [--end LINE]');
   console.log('');
   console.log('Options:');
   console.log('  --start LINE    Start line (1-based, inclusive)');
@@ -20,8 +25,8 @@ if (args.length === 0 || args.includes('--help')) {
   console.log('  --help          Show this help');
   console.log('');
   console.log('Examples:');
-  console.log('  node debug-ast.js test/example.mo');
-  console.log('  node debug-ast.js test/example.mo --start 39 --end 45');
+  console.log('  node test/debug-ast.js test/data/Types.mo');
+  console.log('  node test/debug-ast.js test/data/Types.mo --start 39 --end 45');
   process.exit(0);
 }
 
@@ -58,12 +63,13 @@ if (startLine !== null && endLine !== null) {
 }
 
 // Parse with tree-sitter
+await Parser.init();
 const parser = new Parser();
-parser.setLanguage(Modelica);
+parser.setLanguage(await Language.load(WASM_PATH));
 const tree = parser.parse(sourceCode);
 
 // Function to print AST node recursively
-function printNode(node, indent = '', isLast = true, lineFilter = null) {
+function printNode(node, indent = '', isLast = true, lineFilter = null, fieldName = null) {
   // Check if this node overlaps with the line range we care about
   if (lineFilter) {
     const nodeStartLine = node.startPosition.row;
@@ -91,7 +97,12 @@ function printNode(node, indent = '', isLast = true, lineFilter = null) {
   }
   text = text.replace(/\n/g, '\\n');
   
-  console.log(`${indent}${branch}${node.type} ${range}`);
+  // Field of the parent's grammar rule: the printers select children by field
+  const field = fieldName ? `${fieldName}: ` : '';
+  // A token that tree-sitter inserted to recover from a syntax error
+  const missing = node.isMissing ? 'MISSING ' : '';
+  
+  console.log(`${indent}${branch}${field}${missing}${node.type} ${range}`);
   if (text && node.childCount === 0) {
     console.log(`${indent}${extension}    "${text}"`);
   }
@@ -101,7 +112,7 @@ function printNode(node, indent = '', isLast = true, lineFilter = null) {
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const childIsLast = i === children.length - 1;
-    printNode(child, indent + extension, childIsLast, lineFilter);
+    printNode(child, indent + extension, childIsLast, lineFilter, node.fieldNameForChild(i));
   }
 }
 

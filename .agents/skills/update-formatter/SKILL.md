@@ -29,11 +29,11 @@ node test/debug-ast.js test/data/<Filename>.mo
 node test/debug-ast.js test/data/<Filename>.mo --start LINE --end LINE
 ```
 
-Study the node types and their children carefully. The node type names from this output are what you'll match in `src/printer.ts` (and the per-category files under `src/print/`).
+Study the node types and their children carefully. The node type names from this output are what you'll match in `src/print/index.ts`, and the field names (`field: node_type`) are what the printers use to select the children of a node.
 
 ### 2. Implement formatting in the printer
 
-The entry point is `src/printer.ts`. Category-specific logic lives in `src/print/`. Match new node types and return the appropriate Prettier `Doc` builders (`hardline`, `indent`, `group`, `join`, `softline`, `ifBreak`, etc.).
+`src/print/index.ts` maps each node type to its handler. The handlers live in the per-category files under `src/print/` (`class.ts`, `equation.ts`, `expression.ts`, …). Register new node types in `src/print/index.ts` and write handlers that return the appropriate Prettier `Doc` builders (`hardline`, `indent`, `group`, `join`, `softline`, `ifBreak`, etc.).
 
 Refer to existing node handlers as style guides — keep indentation, spacing, and line-break conventions consistent.
 
@@ -73,9 +73,13 @@ After `--check` passes, read the file and confirm the output is well-formatted M
 src/
   cli.ts          # CLI entry point & correctness checker
   parser.ts       # tree-sitter parser integration
-  printer.ts      # main print function — add new node handlers here
-  print/          # sub-printers per syntax category
+  printer.ts      # printer entry point & HTML embedding
+  print/
+    index.ts      # maps node types to handlers — register new node types here
+    *.ts          # handlers per syntax category
 test/
   debug-ast.js    # AST inspector — always run this first
-  data/           # *.mo test files (Algorithm, Annotations, Types, …)
+  data/           # formatted *.mo files: formatting them must not change them
+  input/          # unformatted *.mo files: must format to the file of the same name in data/
+  invalid/        # *.mo files with a syntax error: must be rejected
 ```

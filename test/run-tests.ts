@@ -1,8 +1,13 @@
 /**
- * Formats every .mo file in test/data in-place, in a single Node process
- * (avoids paying Node/tsx startup cost once per file).
+ * Checks that every .mo file in test/input, which is not formatted, formats to
+ * the file of the same name in test/data.
  *
- * Then checks that every .mo file in test/invalid, which has a syntax error,
+ * Then formats every .mo file in test/data in-place, in a single Node process
+ * (avoids paying Node/tsx startup cost once per file). run-tests.sh checks that
+ * this changes nothing: together with the check above, it proves that
+ * formatting is idempotent, format(format(input)) === format(input).
+ *
+ * Also checks that every .mo file in test/invalid, which has a syntax error,
  * fails to format with the error given on its first line
  * (`// Expected error: <message>`) and is left untouched.
  *
@@ -12,11 +17,14 @@
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
+import { format } from "prettier";
 import { Parser, Tree } from "web-tree-sitter";
 import { formatFile } from "../src/format-file.js";
+import plugin from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const testDir = path.join(__dirname, "data");
+const inputDir = path.join(__dirname, "input");
 const invalidDir = path.join(__dirname, "invalid");
 
 function listModelicaFiles(dir: string): string[] {
@@ -40,6 +48,37 @@ Tree.prototype.delete = function () {
   liveTrees--;
   deleteTree.call(this);
 };
+
+console.log("Checking that unformatted files are formatted as expected...");
+
+// Before test/data is formatted in-place, which would hide a wrong file
+for (const filename of listModelicaFiles(inputDir)) {
+  const source = fs.readFileSync(path.join(inputDir, filename), "utf8");
+  const formatted = await format(source, {
+    parser: "modelica",
+    plugins: [plugin],
+  });
+  const expected = fs
+    .readFileSync(path.join(testDir, filename), "utf8")
+    // Git may check out the files with CRLF on Windows
+    .replace(/\r\n/g, "\n");
+
+  if (formatted === expected) {
+    console.log(`✓ ${filename}`);
+    continue;
+  }
+  hadFailure = true;
+  console.error(`✗ ${filename}`);
+  const actualLines = formatted.split("\n");
+  const expectedLines = expected.split("\n");
+  let i = 0;
+  while (actualLines[i] === expectedLines[i]) i++;
+  console.error(`  First difference at line ${i + 1} of the output`);
+  console.error(`  Expected: ${expectedLines[i] ?? "(end of file)"}`);
+  console.error(`  Actual:   ${actualLines[i] ?? "(end of file)"}`);
+}
+
+console.log("");
 
 for (const filename of listModelicaFiles(testDir)) {
   console.log(`Formatting: ${filename}`);

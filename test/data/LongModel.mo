@@ -1153,8 +1153,8 @@ annotation(defaultComponentName="pla",
       <br />
       See the documentation of
       <a href=\"modelica://Buildings.Templates.Plants.Controls.HeatPumps.AirToWater\">
-        Buildings.Templates.Plants.Controls.HeatPumps.AirToWater</a> for
-      more details.
+        Buildings.Templates.Plants.Controls.HeatPumps.AirToWater</a> for more
+      details.
       <br />
       An open loop controller is also available for validation purposes.
     </td>

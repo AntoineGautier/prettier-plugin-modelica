@@ -50,8 +50,10 @@ export function embedHTML(path: AstPath<ASTNode>, _options: any) {
   ): Promise<Doc | undefined> => {
     try {
       // Step 1: Prepare HTML (extract preserved blocks, de-escape quotes)
-      const { processedHtml, preservedBlocks } =
-        prepareHTMLForPrettier(htmlContent);
+      const { processedHtml, preservedBlocks } = prepareHTMLForPrettier(
+        htmlContent,
+        opts.tabWidth,
+      );
 
       // Step 2: Format with Prettier's HTML parser
       const prettier = await import("prettier");

@@ -59,7 +59,6 @@ export function printPublicElementList(
   print: PrintFn,
 ): Doc {
   return [
-    hardline,
     "public",
     hardline,
     printElementList(path, options, print),
@@ -75,7 +74,6 @@ export function printProtectedElementList(
   print: PrintFn,
 ): Doc {
   return [
-    hardline,
     "protected",
     hardline,
     printElementList(path, options, print),

@@ -15,9 +15,12 @@ const DEFAULT_PRESERVED_TAGS = ["pre", "a", "code", "font"];
  * The `(?=[\s>])` lookahead forces the whole tag name to match, so a short
  * preserved tag such as `<a>` cannot prefix-match a longer tag like
  * `<address>`.
+ *
+ * The `(?<!\/)` lookbehind excludes self-closed tags such as `<a name="x"/>`:
+ * they have no content, and the next closing tag belongs to another element.
  */
 function buildPreservedTagPattern(tag: string): RegExp {
-  return new RegExp(`<${tag}(?=[\\s>])([^>]*)>(.*?)<\\/${tag}>`, "gis");
+  return new RegExp(`<${tag}(?=[\\s>])([^>]*)(?<!\\/)>(.*?)<\\/${tag}>`, "gis");
 }
 
 interface PreservedBlock {
@@ -28,14 +31,19 @@ interface PreservedBlock {
 /**
  * Prepare HTML for Prettier formatting
  * Extracts preserved blocks and de-escapes quotes
+ * @param html - The HTML string, as written in the Modelica string literal
+ * @param tabWidth - Width of one indentation level
+ * @param preservedTags - Tags whose content Prettier must not format
  */
 export function prepareHTMLForPrettier(
   html: string,
+  tabWidth: number,
   preservedTags: string[] = DEFAULT_PRESERVED_TAGS,
 ): { processedHtml: string; preservedBlocks: PreservedBlock[] } {
   // 1. Extract preserved blocks
   const { processedHtml, preservedBlocks } = extractPreservedBlocks(
     html,
+    tabWidth,
     preservedTags,
   );
 
@@ -96,58 +104,26 @@ function attachClosingHtmlTag(html: string, indent: string): string {
 }
 
 /**
- * Add newlines around anchor tags:
- * - Newline before <a if preceded by non-empty content (preserving indent)
- * - Newline after </a> if followed by whitespace (not punctuation like . , etc.)
+ * Lay out the anchor tags:
+ * - Newline before the first <a of a line if preceded by non-empty content and
+ *   whitespace (preserving indent). Without whitespace, as in `(<a`, a newline
+ *   would add a space to the rendered text.
+ * - Lines of a link after the first one indented by one level
  */
 function formatAnchorTags(html: string, indentUnit: string): string {
-  const lines = html.split("\n");
-  const result: string[] = [];
-  let insideAnchor = false;
-  let anchorIndent = "";
+  const separated = html.replace(
+    /^([^\S\n]*)(\S.*?)[^\S\n]+(?=<a\s)/gm,
+    "$1$2\n$1",
+  );
 
-  for (const line of lines) {
-    // Get the current line's indent
-    const indentMatch = line.match(/^(\s*)/);
-    const indent = indentMatch ? indentMatch[1] : "";
-
-    let processedLine = line;
-
-    // Check if this line opens an anchor tag
-    if (/<a\s/.test(processedLine) && !/<\/a>/.test(processedLine)) {
-      // Anchor opens but doesn't close on this line
-      insideAnchor = true;
-      anchorIndent = indent;
-    }
-
-    // If we're inside an anchor (content line between <a> and </a>), add indent
-    if (insideAnchor && !/<a\s/.test(processedLine)) {
-      // This is a continuation line inside the anchor - add extra indent
-      processedLine = anchorIndent + indentUnit + processedLine.trimStart();
-    }
-
-    // Check if this line closes the anchor
-    if (/<\/a>/.test(processedLine)) {
-      insideAnchor = false;
-    }
-
-    // Add newline before <a if there's non-whitespace content before it
-    // Only add newline if there's actual content (not just whitespace) before <a
-    processedLine = processedLine.replace(
-      /^(\s*)(\S.*?)(\s*)(<a\s)/g,
-      (match, leadingIndent, content, _space, anchor) => {
-        // Only add newline if content is not empty after trimming
-        if (content.trim()) {
-          return `${leadingIndent}${content}\n${indent}${anchor}`;
-        }
-        return match;
-      },
-    );
-
-    result.push(processedLine);
-  }
-
-  return result.join("\n");
+  return separated.replace(
+    buildPreservedTagPattern("a"),
+    (link, _attributes, _content, offset: number) => {
+      const line = separated.slice(separated.lastIndexOf("\n", offset - 1) + 1);
+      const indent = /^\s*/.exec(line)![0];
+      return link.replace(/\n[^\S\n]*(?=\S)/g, `\n${indent}${indentUnit}`);
+    },
+  );
 }
 
 /**
@@ -235,21 +211,28 @@ function generatePlaceholder(match: string, blockIndex: number): string {
 /**
  * Extract preserved blocks and replace with placeholders
  * Preserved blocks (like <pre>, <code>, <a>) won't be formatted by Prettier
- * Placeholders maintain the same length and newline positions as the original
+ * Placeholders maintain the length and newline positions of the printed block
  */
 function extractPreservedBlocks(
   html: string,
+  tabWidth: number,
   preservedTags: string[],
 ): { processedHtml: string; preservedBlocks: PreservedBlock[] } {
   const preservedBlocks: PreservedBlock[] = [];
   let processedHtml = html;
   let blockIndex = 0;
+  const lineStart = "\n" + " ".repeat(tabWidth);
 
   for (const tag of preservedTags) {
     // Match opening tag with any attributes, content, and closing tag
     const pattern = buildPreservedTagPattern(tag);
     processedHtml = processedHtml.replace(pattern, (match) => {
-      const placeholder = generatePlaceholder(match, blockIndex);
+      // formatAnchorTags indents the lines of a link: measure them with that
+      // indent instead of the one in the source, which would make the layout
+      // depend on it (and a second pass differ from the first one)
+      const measured =
+        tag === "a" ? match.replace(/\n\s*/g, lineStart) : match;
+      const placeholder = generatePlaceholder(measured, blockIndex);
       preservedBlocks.push({ placeholder, content: match });
       blockIndex++;
       return placeholder;

@@ -344,8 +344,8 @@ as required from medium model \"Buildings.Media.Air\".");
   <p>
     The function is based on the 5th order polynomial of
     <a href=\"modelica://Modelica.Media.Air.MoistAir.dynamicViscosity\">
-      Modelica.Media.Air.MoistAir.dynamicViscosity</a>. However, for the
-    typical range of temperatures encountered in building applications, a linear
+      Modelica.Media.Air.MoistAir.dynamicViscosity</a>. However, for the typical
+    range of temperatures encountered in building applications, a linear
     function sufficies. This implementation is therefore the above 5th order
     polynomial, linearized around <i>20</i>&deg;C. The relative error of this
     linearization is <i>0.4</i>% at <i>-20</i>&deg;C, and less then <i>0.2</i>%
@@ -1166,9 +1166,9 @@ annotation(Documentation(info="<html>
     Added <code>stateSelect</code> attribute in <code>BaseProperties.T</code>
     to allow correct use of <code>preferredMediumState</code> as described in
     <a href=\"modelica://Modelica.Media.Interfaces.PartialMedium\">
-      Modelica.Media.Interfaces.PartialMedium</a>. Note that the default
-    is <code>preferredMediumState=false</code> and hence the same states are
-    used as were used before. This is for
+      Modelica.Media.Interfaces.PartialMedium</a>. Note that the default is
+    <code>preferredMediumState=false</code> and hence the same states are used
+    as were used before. This is for
     <a href=\"https://github.com/ibpsa/modelica-ibpsa/issues/260\">#260</a>.
   </li>
   <li>
@@ -1202,8 +1202,8 @@ annotation(Documentation(info="<html>
     July 24, 2014, by Michael Wetter:<br />
     Changed implementation to use
     <a href=\"modelica://Buildings.Utilities.Psychrometrics.Constants\">
-      Buildings.Utilities.Psychrometrics.Constants</a>. This was done to
-    use consistent values throughout the library.
+      Buildings.Utilities.Psychrometrics.Constants</a>. This was done to use
+    consistent values throughout the library.
   </li>
   <li>
     November 16, 2013, by Michael Wetter:<br />

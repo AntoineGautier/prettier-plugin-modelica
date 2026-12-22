@@ -82,6 +82,23 @@ model Annotations
   M m1
     annotation(Placement(transformation(origin={-6,24},
       extent={{-10,-10},{10,10}})));
+  // Annotation context applies at any nesting depth
+  M m3
+    annotation(a(b(c(d(e(f(g(h(i(j(k(l(m(n(o(p={1,2,3},
+      q=4))))))))))))))),
+      choices(
+        choice(redeclare M m3(a(b(c(d(x=1, y=2))))))),
+      Icon(
+        graphics={Text(textString=DynamicSelect("0",
+          String(port_1.m_flow / m_flow_nominal[1],
+            max(port_2.m_flow / m_flow_nominal[2],
+              port_3.m_flow / m_flow_nominal[3]))))}));
+  // A modifier named choices is not an annotation
+  M m4(
+    choices(
+      choice(
+        redeclare package Medium=Buildings.Media.Antifreeze.PropyleneGlycolWater
+          "Propylene glycol water, 40% mass fraction")));
 equation
   connect(TChiWatPriSup.port_b, tanChiWatSup.port_a)
     annotation(Line(points={{70,80},{120,80}},

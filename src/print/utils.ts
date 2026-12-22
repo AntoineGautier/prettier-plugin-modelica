@@ -201,7 +201,7 @@ export const {
 // ===========================================
 
 /**
- * List of graphical primitive names in Modelica annotations
+ * Graphical primitives (MLS 3.7 section 18.9.5 "Graphical Primitives")
  */
 export const GRAPHICAL_PRIMITIVES = new Set([
   "Rectangle",
@@ -210,10 +210,6 @@ export const GRAPHICAL_PRIMITIVES = new Set([
   "Polygon",
   "Text",
   "Bitmap",
-  "Arc",
-  "BezierCurve",
-  "FilledShape",
-  "PointArray",
 ]);
 
 // ===========================================
@@ -467,10 +463,10 @@ export function isInsideClassModification(path: AstPath<ASTNode>): boolean {
  * Check if a node represents a graphical primitive function call
  */
 export function isGraphicalPrimitive(node: ASTNode): boolean {
-  if (node.type !== "function_application") return false;
-  const ident =
-    fieldNode(node, "functionReference")?.text?.split(".").pop() ?? "";
-  return GRAPHICAL_PRIMITIVES.has(ident);
+  return (
+    node.type === "function_application" &&
+    GRAPHICAL_PRIMITIVES.has(fieldNode(node, "functionReference")?.text ?? "")
+  );
 }
 
 /**

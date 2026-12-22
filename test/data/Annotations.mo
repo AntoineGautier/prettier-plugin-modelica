@@ -93,6 +93,9 @@ model Annotations
           String(port_1.m_flow / m_flow_nominal[1],
             max(port_2.m_flow / m_flow_nominal[2],
               port_3.m_flow / m_flow_nominal[3]))))}));
+  // Only the primitives of the specification are laid out as such
+  M m5
+    annotation(a=A.B.Line(x=1, y=2));
   // A modifier named choices is not an annotation
   M m4(
     choices(

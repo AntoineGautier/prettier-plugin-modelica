@@ -118,3 +118,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for commit message conventions and the re
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**.
 
 See the [LICENSE](LICENSE) file for the full license text and copyright notice.
+
+The package includes a compiled copy of the [tree-sitter-modelica](https://github.com/OpenModelica/tree-sitter-modelica) grammar, used under the AGPL v3, which is why this project is under the same license:
+
+- Copyright (c) 1998-CurrentYear, Open Source Modelica Consortium (OSMC)
+- Copyright (C) 2022 Perpetual Labs, Ltd.
